@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Manga Translator</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="logo">文→A</div>
+      <div>
+        <div class="title">Manga Translator</div>
+        <div class="host" id="host"></div>
+      </div>
+    </header>
+
+    <div class="seg" id="mode">
+      <button data-mode="local">Local</button>
+      <button data-mode="vlm">VLM</button>
+    </div>
+
+    <div class="row">
+      <label>From
+        <select id="sourceLang">
+          <option value="ja">Japanese</option>
+          <option value="en">English</option>
+          <option value="auto">Auto</option>
+        </select>
+      </label>
+      <span class="arrow">→</span>
+      <label>To
+        <select id="targetLang">
+          <option value="en">English</option>
+          <option value="vi">Vietnamese</option>
+        </select>
+      </label>
+    </div>
+
+    <button class="primary" id="translate">Translate page</button>
+    <div class="row">
+      <button id="toggle">Hide overlay</button>
+      <button id="clear">Clear</button>
+    </div>
+
+    <label class="check"><input type="checkbox" id="auto" /> Auto-translate images while scrolling</label>
+    <label class="check"><input type="checkbox" id="hover" /> Show hover button on images</label>
+
+    <label class="block">Context for this site / series
+      <textarea id="siteContext" rows="3" placeholder="e.g. Series: One Piece. Luffy (male, captain, casual speech)…"></textarea>
+    </label>
+
+    <div id="perm" class="warn" hidden>
+      Host access is not granted, images can't be read.
+      <button id="grant">Grant access</button>
+    </div>
+
+    <div class="status" id="status"></div>
+    <footer><a href="#" id="options">⚙ Settings &amp; dictionary</a></footer>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

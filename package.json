@@ -1,0 +1,26 @@
+{
+  "name": "manga-translator",
+  "displayName": "Manga Translator",
+  "version": "0.1.0",
+  "description": "Translate manga/comic images in-page (OCR + translation overlay). Local (PaddleOCR CPU + MT + dictionary + small LLM) or VLM (OpenAI-compatible) modes.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "node scripts/copy-ort.mjs && wxt prepare",
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "build:all": "wxt build && wxt build -b firefox",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "onnxruntime-web": "^1.31.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "wxt": "^0.20.0"
+  }
+}

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Manga Translator – Settings</title>
+    <meta name="manifest.open_in_tab" content="true" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <aside>
+      <div class="brand"><span class="logo">文→A</span> Manga Translator</div>
+      <nav>
+        <a href="#general">General</a>
+        <a href="#local">Local mode</a>
+        <a href="#vlm">VLM mode</a>
+        <a href="#dict">Dictionary</a>
+        <a href="#overlay">Overlay</a>
+        <a href="#backup">Backup</a>
+      </nav>
+      <div class="saved" id="saved">Saved ✓</div>
+    </aside>
+
+    <main>
+      <!-- ============================================================ GENERAL -->
+      <section id="general">
+        <h2>General</h2>
+        <div class="grid">
+          <label>Mode
+            <select data-path="mode">
+              <option value="local">Local – PaddleOCR (CPU/WASM) + translator + dictionary (+ small LLM)</option>
+              <option value="vlm">VLM – vision model via OpenAI-compatible API</option>
+            </select>
+          </label>
+          <label>Source language
+            <select data-path="sourceLang">
+              <option value="ja">Japanese</option>
+              <option value="en">English</option>
+              <option value="auto">Auto (Japanese + English)</option>
+            </select>
+          </label>
+          <label>Target language
+            <select data-path="targetLang">
+              <option value="en">English</option>
+              <option value="vi">Vietnamese</option>
+            </select>
+          </label>
+          <label>Previous pages given as context (LLM/VLM)
+            <input type="number" min="0" max="10" data-path="historyPages" />
+          </label>
+          <label>Minimum image size (px)
+            <input type="number" min="50" max="2000" data-path="ui.minImageSize" />
+          </label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" data-path="ui.autoTranslate" /> Auto-translate images while scrolling</label>
+          <label><input type="checkbox" data-path="ui.hoverButton" /> Show "文→A" button when hovering an image</label>
+          <label><input type="checkbox" data-path="ui.showOriginalOnHover" /> Show original text as tooltip</label>
+        </div>
+      </section>
+
+      <!-- ============================================================ LOCAL -->
+      <section id="local">
+        <h2>Local mode</h2>
+        <h3>OCR (PaddleOCR via ONNX Runtime WebAssembly, runs on CPU in the browser)</h3>
+        <p class="hint">Models (~15 MB total: PP-OCRv4 det + Japanese/English mobile rec) download on first use and are cached in IndexedDB.</p>
+        <div class="grid">
+          <label>Detector max image side (px)
+            <input type="number" min="320" max="2048" step="64" data-path="local.detMaxSide" />
+          </label>
+          <label>Pixel threshold (0.1–0.9)
+            <input type="number" min="0.1" max="0.9" step="0.05" data-path="local.detThresh" />
+          </label>
+          <label>Box score threshold (0.1–0.9)
+            <input type="number" min="0.1" max="0.9" step="0.05" data-path="local.boxThresh" />
+          </label>
+          <label>Box unclip ratio (1.1–2.5)
+            <input type="number" min="1.1" max="2.5" step="0.1" data-path="local.unclipRatio" />
+          </label>
+          <label>Min recognition confidence (0–100)
+            <input type="number" min="0" max="100" data-path="local.minConfidence" />
+          </label>
+          <label>Merge distance (fraction of width)
+            <input type="number" min="0" max="0.2" step="0.005" data-path="local.mergeGap" />
+          </label>
+          <label>Custom models base URL (optional, for offline use)
+            <input type="text" placeholder="http://localhost:8000/models" data-path="local.modelBaseUrl" />
+          </label>
+          <div class="btns"><button id="clearModels">Clear cached OCR models</button></div>
+        </div>
+
+        <h3>Translator</h3>
+        <div class="grid">
+          <label>Engine
+            <select data-path="local.translator">
+              <option value="libretranslate">LibreTranslate / Argos (self-hosted)</option>
+              <option value="chrome-builtin">Chrome built-in Translator (on-device, Chrome 138+)</option>
+              <option value="llm">Small LLM (OpenAI-compatible, CPU)</option>
+              <option value="google-free">Google Translate (online, no key)</option>
+              <option value="none">None (OCR only)</option>
+            </select>
+          </label>
+          <label>LibreTranslate URL
+            <input type="text" data-path="local.libreUrl" />
+          </label>
+          <label>LibreTranslate API key (optional)
+            <input type="password" data-path="local.libreApiKey" />
+          </label>
+          <div class="btns"><button data-test="libre">Test LibreTranslate</button></div>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" data-path="local.llmRefine" /> Polish translation with the small LLM using page context</label>
+        </div>
+
+        <h3>Small LLM (used by "Small LLM" engine or "Polish")</h3>
+        <p class="hint">Run a tiny CPU model, e.g. <code>llama-server -hf Qwen/Qwen2.5-1.5B-Instruct-GGUF --port 8080</code> or <code>ollama run qwen2.5:1.5b</code>.</p>
+        <div class="grid endpoint" data-ep="local.llm"></div>
+      </section>
+
+      <!-- ============================================================ VLM -->
+      <section id="vlm">
+        <h2>VLM mode</h2>
+        <p class="hint">Any OpenAI-compatible <code>/v1/chat/completions</code> endpoint with image input: llama.cpp (<code>llama-server -m model.gguf --mmproj mmproj.gguf</code>), Ollama, LM Studio, OpenAI, OpenRouter, Gemini…</p>
+        <div class="grid endpoint" data-ep="vlm.endpoint"></div>
+
+        <h3>Boxes</h3>
+        <div class="grid">
+          <label>Text boxes come from
+            <select data-path="vlm.boxSource">
+              <option value="vlm">VLM (model returns boxes)</option>
+              <option value="paddle">PaddleOCR (DBNet finds boxes, VLM reads + translates)</option>
+            </select>
+          </label>
+          <label>Box coordinate format
+            <select data-path="vlm.boxFormat">
+              <option value="norm1000">Normalized 0–1000 (Qwen3-VL, Gemini, GLM)</option>
+              <option value="pixel">Pixels (Qwen2.5-VL)</option>
+              <option value="norm1">Normalized 0–1</option>
+            </select>
+          </label>
+          <label>Box order
+            <select data-path="vlm.boxOrder">
+              <option value="xyxy">x_min, y_min, x_max, y_max</option>
+              <option value="yxyx">y_min, x_min, y_max, x_max (Gemini)</option>
+            </select>
+          </label>
+          <label>Max image dimension sent (px)
+            <input type="number" min="256" max="4096" step="64" data-path="vlm.maxImageDim" />
+          </label>
+          <label>Parallel requests
+            <input type="number" min="1" max="8" data-path="vlm.concurrency" />
+          </label>
+        </div>
+
+        <h3>Prompt</h3>
+        <label class="block">System prompt (<code>{TARGET}</code> / <code>{SOURCE}</code> are replaced)
+          <textarea rows="7" data-path="vlm.systemPrompt"></textarea>
+        </label>
+        <div class="btns"><button id="resetPrompt">Reset to default prompt</button></div>
+        <label class="block">Extra context sent with every image (series, characters, tone, notes…)
+          <textarea rows="4" data-path="vlm.extraContext" placeholder="Series: … Characters: Taro (male, rude), Hanako (polite, uses 'desu')…"></textarea>
+        </label>
+        <p class="hint">Per-site context can be set from the toolbar popup. The dictionary "term" entries are also sent as a glossary.</p>
+      </section>
+
+      <!-- ============================================================ DICTIONARY -->
+      <section id="dict">
+        <h2>Dictionary</h2>
+        <p class="hint">
+          <b>ocr</b>: fix OCR text before translating (source → source) ·
+          <b>term</b>: glossary, always translate source as target (also sent to LLM/VLM) ·
+          <b>output</b>: replace in translated text (target → target).
+          Regex uses JavaScript syntax; <code>$1</code> works in replacements.
+        </p>
+        <div class="toolbar">
+          <button id="dictAdd">+ Add entry</button>
+          <input type="search" id="dictFilter" placeholder="Filter…" />
+          <button id="dictImport">Import JSON/CSV</button>
+          <button id="dictExport">Export JSON</button>
+        </div>
+        <table class="dict">
+          <thead><tr><th>On</th><th>Scope</th><th>From</th><th>To</th><th>Regex</th><th>Aa</th><th>Site (optional)</th><th></th></tr></thead>
+          <tbody id="dictBody"></tbody>
+        </table>
+      </section>
+
+      <!-- ============================================================ OVERLAY -->
+      <section id="overlay">
+        <h2>Overlay</h2>
+        <div class="grid">
+          <label>Font family <input type="text" data-path="ui.overlay.fontFamily" /></label>
+          <label>Min font (px) <input type="number" min="4" max="40" data-path="ui.overlay.minFontPx" /></label>
+          <label>Max font (px) <input type="number" min="6" max="80" data-path="ui.overlay.maxFontPx" /></label>
+          <label>Text color <input type="color" data-path="ui.overlay.textColor" /></label>
+          <label>Background color <input type="color" data-path="ui.overlay.bgColor" /></label>
+          <label>Background opacity <input type="number" min="0" max="1" step="0.05" data-path="ui.overlay.bgOpacity" /></label>
+          <label>Padding (px) <input type="number" min="0" max="20" data-path="ui.overlay.padding" /></label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" data-path="ui.overlay.uppercase" /> UPPERCASE text (comic style)</label>
+        </div>
+        <p class="hint">Tip: click a translated bubble to peek at the original art; click again to restore.</p>
+      </section>
+
+      <!-- ============================================================ BACKUP -->
+      <section id="backup">
+        <h2>Backup</h2>
+        <div class="btns">
+          <button id="exportAll">Export all settings</button>
+          <button id="importAll">Import settings</button>
+          <button id="resetAll" class="danger">Reset to defaults</button>
+        </div>
+      </section>
+    </main>
+
+    <template id="endpointTpl">
+      <label>Preset
+        <select data-role="preset"><option value="">— choose —</option></select>
+      </label>
+      <label>Base URL <input type="text" data-sub="baseUrl" placeholder="http://localhost:8080/v1" /></label>
+      <label>Model <input type="text" data-sub="model" list="" /></label>
+      <label>API key <input type="password" data-sub="apiKey" placeholder="(optional for local servers)" /></label>
+      <label>Temperature <input type="number" min="0" max="2" step="0.05" data-sub="temperature" /></label>
+      <label>Max tokens <input type="number" min="64" max="32768" step="64" data-sub="maxTokens" /></label>
+      <label>Timeout (s) <input type="number" min="10" max="900" data-sub="timeoutSec" /></label>
+      <label class="inline"><input type="checkbox" data-sub="jsonMode" /> Force JSON response_format</label>
+      <div class="btns"><button data-role="test">Test connection</button><span class="result" data-role="result"></span></div>
+    </template>
+
+    <input type="file" id="file" accept=".json,.csv,.txt" hidden />
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
