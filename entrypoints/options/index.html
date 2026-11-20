@@ -92,11 +92,18 @@
         <div class="grid">
           <label>Engine
             <select data-path="local.translator">
+              <option value="firefox-ml">Firefox built-in ML (on-device, Firefox 134+)</option>
               <option value="libretranslate">LibreTranslate / Argos (self-hosted)</option>
               <option value="chrome-builtin">Chrome built-in Translator (on-device, Chrome 138+)</option>
               <option value="llm">Small LLM (OpenAI-compatible, CPU)</option>
               <option value="google-free">Google Translate (online, no key)</option>
               <option value="none">None (OCR only)</option>
+            </select>
+          </label>
+          <label>Firefox ML model
+            <select data-path="local.firefoxMlModel">
+              <option value="nllb">NLLB-200 distilled 600M (better quality, direct JA/EN → VI/EN)</option>
+              <option value="opus-mt">Opus-MT (smaller &amp; faster, lower quality)</option>
             </select>
           </label>
           <label>LibreTranslate URL
@@ -105,7 +112,10 @@
           <label>LibreTranslate API key (optional)
             <input type="password" data-path="local.libreApiKey" />
           </label>
-          <div class="btns"><button data-test="libre">Test LibreTranslate</button></div>
+          <div class="btns">
+            <button data-test="libre">Test LibreTranslate</button>
+            <button id="grantMl" hidden>Grant Firefox AI permission</button>
+          </div>
         </div>
         <div class="checks">
           <label><input type="checkbox" data-path="local.llmRefine" /> Polish translation with the small LLM using page context</label>

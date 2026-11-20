@@ -41,6 +41,7 @@ export default defineConfig({
     action: { default_title: 'Manga Translator' },
     ...(browser === 'firefox'
       ? {
+          optional_permissions: ['trialML'],
           browser_specific_settings: {
             gecko: { id: 'manga-translator@projectdodo', strict_min_version: '128.0' },
           },

@@ -81,6 +81,20 @@ async function main() {
     $('grant').onclick = () => browser.permissions.request(perm).then((ok) => ok && ($('perm').hidden = true));
   }
 
+  // Firefox built-in ML (browser.trial.ml) requires optional trialML permission
+  if (import.meta.env.BROWSER === 'firefox' && s.local.translator === 'firefox-ml') {
+    const mlPerm = { permissions: ['trialML'] as any };
+    const hasMl = await browser.permissions.contains(mlPerm).catch(() => false);
+    if (!hasMl) {
+      $('mlPerm').hidden = false;
+      $('grantMl').onclick = () =>
+        browser.permissions
+          .request(mlPerm)
+          .then((ok) => ok && ($('mlPerm').hidden = true))
+          .catch((e) => ($('status').textContent = 'Enable browser.ml.enable & extensions.ml.enabled in about:config: ' + e));
+    }
+  }
+
   async function refresh() {
     const st = (await sendTab({ type: 'status' })) as ContentStatus | undefined;
     if (!st) return;

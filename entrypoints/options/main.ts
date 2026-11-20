@@ -1,3 +1,4 @@
+import { browser } from 'wxt/browser';
 import { DEFAULT_SETTINGS, DEFAULT_VLM_PROMPT, ENDPOINT_PRESETS, getSettings, mergeDeep, saveSettings } from '@/lib/settings';
 import { newEntry } from '@/lib/dictionary';
 import { clearModelCache } from '@/lib/model-cache';
@@ -198,6 +199,24 @@ async function main() {
     save();
   };
   $<HTMLButtonElement>('[data-test=libre]').onclick = (e) => testLibre(e.currentTarget as HTMLButtonElement);
+  if (import.meta.env.BROWSER === 'firefox') {
+    const mlBtn = $<HTMLButtonElement>('#grantMl');
+    const mlPerm = { permissions: ['trialML'] as any };
+    const updateMlBtn = async () => {
+      const has = await browser.permissions.contains(mlPerm).catch(() => false);
+      mlBtn.hidden = false;
+      mlBtn.textContent = has ? '✓ Firefox AI permission granted' : 'Grant Firefox AI permission';
+    };
+    updateMlBtn();
+    mlBtn.onclick = async () => {
+      try {
+        await browser.permissions.request(mlPerm);
+        await updateMlBtn();
+      } catch (e: any) {
+        mlBtn.textContent = '✗ ' + (e?.message ?? e);
+      }
+    };
+  }
   $<HTMLButtonElement>('#clearModels').onclick = async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     const old = btn.textContent;

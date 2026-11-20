@@ -2,7 +2,8 @@ export type Mode = 'local' | 'vlm';
 export type SourceLang = 'auto' | 'ja' | 'en';
 export type TargetLang = 'en' | 'vi';
 
-export type LocalTranslator = 'libretranslate' | 'chrome-builtin' | 'llm' | 'google-free' | 'none';
+export type LocalTranslator = 'firefox-ml' | 'libretranslate' | 'chrome-builtin' | 'llm' | 'google-free' | 'none';
+export type FirefoxMlModel = 'nllb' | 'opus-mt';
 
 export type BoxFormat = 'norm1000' | 'norm1' | 'pixel';
 export type BoxOrder = 'xyxy' | 'yxyx';
@@ -71,6 +72,7 @@ export interface Settings {
     /** Optional base URL hosting det.onnx, rec_ja.onnx, dict_ja.txt, rec_en.onnx, dict_en.txt */
     modelBaseUrl: string;
     translator: LocalTranslator;
+    firefoxMlModel: FirefoxMlModel;
     libreUrl: string;
     libreApiKey: string;
     /** Use a small CPU LLM to polish the MT output using page context */

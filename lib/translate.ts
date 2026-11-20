@@ -1,3 +1,4 @@
+import { browser } from 'wxt/browser';
 import { chat } from './openai';
 import { parseLooseJson } from './json';
 import { LANG_NAMES } from './settings';
@@ -16,6 +17,82 @@ export interface TranslateCtx {
 }
 
 // ---------------------------------------------------------------- engines
+
+/**
+ * Manga English lettering is usually ALL CAPS, which breaks SentencePiece
+ * tokenizers in MT models (especially Opus-MT). Convert mostly-uppercase
+ * English strings to sentence case while preserving "I" and glossary placeholders.
+ */
+export function normalizeEnglishCasing(text: string): string {
+  const letters = text.match(/[a-zA-Z]/g);
+  if (!letters || letters.length < 4) return text;
+  const upper = letters.filter((c) => c >= 'A' && c <= 'Z').length;
+  if (upper / letters.length < 0.75) return text;
+  return text
+    .toLowerCase()
+    .replace(/(^|[.!?…]\s+)([a-z])/g, (_, p, c) => p + c.toUpperCase())
+    .replace(/\bi(?=('m|'ll|'ve|'d|\b))/g, 'I')
+    .replace(/\bzx(\d+)q\b/g, (_, n) => `ZX${n}Q`);
+}
+
+const OPUS_MODELS: Record<string, string> = {
+  'ja>en': 'Xenova/opus-mt-ja-en',
+  'en>vi': 'Xenova/opus-mt-en-vi',
+};
+const NLLB_MODEL = 'Xenova/nllb-200-distilled-600M';
+const NLLB_LANGS: Record<string, string> = {
+  en: 'eng_Latn',
+  ja: 'jpn_Jpan',
+  vi: 'vie_Latn',
+};
+let loadedFirefoxModel = '';
+
+function getFirefoxMl() {
+  const ml = (browser as any).trial?.ml;
+  if (!ml) {
+    throw new Error(
+      'Firefox built-in ML (browser.trial.ml) is not available. Grant AI permission in the popup/settings and enable browser.ml.enable + extensions.ml.enabled in about:config (Firefox 134+).',
+    );
+  }
+  return ml;
+}
+
+async function firefoxMlRun(texts: string[], modelId: string, opts?: Record<string, any>): Promise<string[]> {
+  const ml = getFirefoxMl();
+  if (loadedFirefoxModel !== modelId) {
+    await ml.createEngine({
+      taskName: 'translation',
+      modelHub: 'huggingface',
+      modelId,
+      ...(modelId === NLLB_MODEL ? { dtype: 'q8' } : {}),
+    });
+    loadedFirefoxModel = modelId;
+  }
+  const out: string[] = [];
+  for (const t of texts) {
+    const res = await ml.runEngine(opts ? { args: [t], options: opts } : { args: [t] });
+    const first = Array.isArray(res) ? res[0] : res;
+    out.push(String(first?.translation_text ?? first?.generated_text ?? first ?? '').trim());
+  }
+  return out;
+}
+
+async function firefoxMl(texts: string[], from: string, to: string, s: Settings): Promise<string[]> {
+  if (s.local.firefoxMlModel === 'nllb') {
+    const src_lang = NLLB_LANGS[from];
+    const tgt_lang = NLLB_LANGS[to];
+    if (!src_lang || !tgt_lang) throw new Error(`NLLB does not support ${from}>${to}`);
+    return firefoxMlRun(texts, NLLB_MODEL, { src_lang, tgt_lang });
+  }
+  const key = `${from}>${to}`;
+  if (OPUS_MODELS[key]) return firefoxMlRun(texts, OPUS_MODELS[key]);
+  // Pivot ja -> en -> vi using the two lightweight Opus-MT models
+  if (from === 'ja' && to === 'vi') {
+    const en = await firefoxMlRun(texts, OPUS_MODELS['ja>en']);
+    return firefoxMlRun(en, OPUS_MODELS['en>vi']);
+  }
+  throw new Error(`Firefox built-in ML does not have a model configured for ${key}`);
+}
 
 async function libre(texts: string[], from: string, to: string, s: Settings): Promise<string[]> {
   const base = s.local.libreUrl.replace(/\/+$/, '');
@@ -94,9 +171,15 @@ export async function translateLocal(texts: string[], ctx: TranslateCtx): Promis
   });
 
   for (const [from, idx] of byLang) {
-    const batch = idx.map((i) => texts[i]);
+    const rawBatch = idx.map((i) => texts[i]);
+    const batch = from === 'en' && s.local.translator !== 'llm' && s.local.translator !== 'none'
+      ? rawBatch.map(normalizeEnglishCasing)
+      : rawBatch;
     let res: string[];
     switch (s.local.translator) {
+      case 'firefox-ml':
+        res = await firefoxMl(batch, from, to, s);
+        break;
       case 'libretranslate':
         res = await libre(batch, from, to, s);
         break;

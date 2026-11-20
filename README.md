@@ -56,7 +56,10 @@ To stay fully offline, serve a folder containing `det.onnx`, `rec_ja.onnx`, `dic
 
 Pick a translator:
 
-**LibreTranslate (fully local, recommended)**
+**Firefox built-in ML (default on Firefox, on-device, Firefox 134+)**
+Uses Firefox's `browser.trial.ml` runtime with quantized Opus-MT models (`Xenova/opus-mt-ja-en`, `Xenova/opus-mt-en-vi`; `ja → vi` pivots through English). Click **Grant AI permission** in the popup or settings. On Firefox Beta/Release, you may need to enable `browser.ml.enable` and `extensions.ml.enabled` in `about:config`.
+
+**LibreTranslate (fully local, default on Chrome)**
 ```bash
 docker run -ti --rm -p 5000:5000 libretranslate/libretranslate --load-only ja,en,vi
 ```
