@@ -1,10 +1,19 @@
+import { mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'wxt';
+
+const firefoxProfile = resolve(process.cwd(), '.cache/firefox-profile');
+mkdirSync(firefoxProfile, { recursive: true });
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
   manifestVersion: 3,
   // Data only goes to endpoints the user configures (local servers / their own API keys).
   suppressWarnings: { firefoxDataCollection: true },
+  webExt: {
+    firefoxProfile,
+    keepProfileChanges: true,
+  },
   vite: () => ({
     resolve: {
       // Load ort.wasm.min.mjs instead of ort.wasm.bundle.min.mjs so Vite doesn't

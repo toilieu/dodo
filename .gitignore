@@ -1,8 +1,11 @@
 node_modules/
+.cache/
 .output/
 .wxt/
 public/ort/
 public/models/
 public/tesseract/
+public/bergamot/
 *.zip
 .DS_Store
+test/samples/

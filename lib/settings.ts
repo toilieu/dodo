@@ -4,6 +4,7 @@ import type { Endpoint, Settings } from './types';
 export const DEFAULT_VLM_PROMPT = `You are an expert manga/comic translator and typesetter.
 You receive one manga page image. Find every piece of text that a reader needs: speech bubbles, thought bubbles, narration boxes and meaningful sound effects/signs.
 For each one, transcribe the original text exactly, then translate it naturally into {TARGET}, keeping the tone, personality and honorific nuance of the speaker. Keep translations concise so they fit in the bubble.
+When translating into Vietnamese and speaker hierarchy is unclear, avoid guessing strict pronouns (anh/em/chú/cháu): omit redundant subject pronouns where natural, or use neutral pronouns (tôi/cậu or mình/cậu).
 Japanese manga is read right-to-left, top-to-bottom: list regions in reading order.`;
 
 const endpoint = (p: Partial<Endpoint>): Endpoint => ({
@@ -19,19 +20,19 @@ const endpoint = (p: Partial<Endpoint>): Endpoint => ({
 
 export const DEFAULT_SETTINGS: Settings = {
   mode: 'local',
-  sourceLang: 'ja',
-  targetLang: 'en',
+  sourceLang: 'auto',
+  targetLang: 'vi',
   local: {
-    ocrEngine: 'tesseract',
+    ocrEngine: 'paddle',
     tessPsm: '11',
     detMaxSide: 960,
     detThresh: 0.3,
     boxThresh: 0.5,
     unclipRatio: 1.6,
     minConfidence: 50,
-    mergeGap: 0.015,
+    mergeGap: 0.02,
     modelBaseUrl: '',
-    translator: import.meta.env.BROWSER === 'firefox' ? 'google-free' : 'libretranslate',
+    translator: 'bergamot',
     firefoxMlModel: 'nllb',
     libreUrl: 'http://localhost:5000',
     libreApiKey: '',
@@ -62,7 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
       maxFontPx: 22,
       textColor: '#111111',
       bgColor: '#ffffff',
-      bgOpacity: 0.94,
+      bgOpacity: 1,
       padding: 3,
       uppercase: false,
     },
@@ -98,7 +99,11 @@ export function mergeDeep<T>(base: T, over: any): T {
 
 export async function getSettings(): Promise<Settings> {
   const r = await browser.storage.local.get(KEY);
-  return mergeDeep(DEFAULT_SETTINGS, r[KEY]);
+  const merged = mergeDeep(DEFAULT_SETTINGS, r[KEY]);
+  if ((merged.local.translator as string) === 'google-free') {
+    merged.local.translator = 'bergamot';
+  }
+  return merged;
 }
 
 export async function saveSettings(s: Settings): Promise<void> {

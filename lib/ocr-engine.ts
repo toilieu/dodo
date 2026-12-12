@@ -1,9 +1,9 @@
 /**
- * PaddleOCR (PP-OCRv4 det + PP-OCRv3/v5 mobile rec) running on CPU via
- * ONNX Runtime Web (WASM SIMD).
+ * PaddleOCR (PP-OCRv4 det + PP-OCRv3/v5 mobile rec) running offline via
+ * ONNX Runtime Web (WebGPU when available, automatic fallback to WASM SIMD).
  * Runs in Chrome's offscreen document or Firefox's background event page.
  */
-import * as ort from 'onnxruntime-web/wasm';
+import * as ort from 'onnxruntime-web/webgpu';
 import { browser } from 'wxt/browser';
 import { fetchCachedBytes, fetchCachedText } from './model-cache';
 import type { OcrLine, OcrRequest, OcrResponse } from './types';
@@ -31,6 +31,8 @@ function resolveUrls(lang: 'en' | 'ja', baseUrl: string) {
 // ------------------------------------------------------------------ ORT setup
 
 let ortReady = false;
+let webgpuSupported: boolean | null = null;
+
 function initOrt() {
   if (ortReady) return;
   const base = browser.runtime.getURL('/ort/ort-wasm-simd-threaded.wasm').replace(/ort-wasm-simd-threaded\.wasm$/, '');
@@ -39,6 +41,22 @@ function initOrt() {
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.proxy = false;
   ortReady = true;
+}
+
+async function hasWebGpu(): Promise<boolean> {
+  if (webgpuSupported !== null) return webgpuSupported;
+  try {
+    const gpu = (globalThis.navigator as any)?.gpu;
+    if (!gpu?.requestAdapter) {
+      webgpuSupported = false;
+      return false;
+    }
+    const adapter = await gpu.requestAdapter();
+    webgpuSupported = Boolean(adapter);
+  } catch {
+    webgpuSupported = false;
+  }
+  return webgpuSupported;
 }
 
 const sessions = new Map<string, ort.InferenceSession>();
@@ -50,6 +68,20 @@ async function getSession(url: string): Promise<ort.InferenceSession> {
   if (s) return s;
   initOrt();
   const bytes = await fetchCachedBytes(url);
+  if (await hasWebGpu()) {
+    try {
+      s = await ort.InferenceSession.create(bytes, {
+        executionProviders: ['webgpu', 'wasm'],
+        graphOptimizationLevel: 'all',
+      });
+      console.debug(`[MT] ORT session created with WebGPU: ${url}`);
+      sessions.set(url, s);
+      return s;
+    } catch (e) {
+      console.debug('[MT] WebGPU session creation failed, falling back to WASM:', e);
+      webgpuSupported = false;
+    }
+  }
   s = await ort.InferenceSession.create(bytes, {
     executionProviders: ['wasm'],
     graphOptimizationLevel: 'all',
@@ -198,9 +230,9 @@ export function postprocessDb(
     const score = sumProb / count;
     if (score < opts.boxThresh) continue;
 
-    // DBNet unclip expansion: d = (area * (unclipRatio - 1)) / perimeter
+    // DBNet unclip expansion: d = (area * unclipRatio) / perimeter
     const perim = 2 * (bw + bh);
-    const pad = Math.min(Math.min(bw, bh) * 0.8, (bw * bh * Math.max(0.1, opts.unclipRatio - 1)) / perim);
+    const pad = Math.min(Math.min(bw, bh) * 1.2, (bw * bh * Math.max(0.5, opts.unclipRatio)) / perim);
 
     const x0 = Math.max(0, Math.floor((minX - pad) * scaleX));
     const y0 = Math.max(0, Math.floor((minY - pad) * scaleY));

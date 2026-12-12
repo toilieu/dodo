@@ -6,10 +6,17 @@ import { browser } from 'wxt/browser';
 import { activeEntries, applyReplace, glossaryPrompt, protectTerms } from './dictionary';
 import { cropDataUrl, loadBitmap, renderScaled } from './image';
 import { groupOcr, padBox } from './ocr-grouping';
+import {
+  builtinTransliterationTerms,
+  isGarbageOcr,
+  normalizeOcrText,
+  normalizeVietnamesePronouns,
+  shouldSkipStandalone,
+} from './text-normalize';
 import { translateLocal, type TranslateCtx } from './translate';
 import { runVlm } from './vlm';
 import type { OcrRequest, OcrResponse, PageResult, Region, Settings, ImageSource, Box } from './types';
-import type { OcrResp } from './messages';
+import type { OcrResp, TranslateResp } from './messages';
 
 export class PipelineError extends Error {
   constructor(message: string, public code: string) {
@@ -72,13 +79,30 @@ async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false):
     if (!r.ok) throw new Error('OCR failed: ' + r.error);
     res = r.data;
   }
-  const cjk = s.sourceLang !== 'en';
   return groupOcr(res.blocks, res.width, res.height, {
     minConfidence: s.local.minConfidence,
     mergeGap: s.local.mergeGap,
-    cjk,
+    lang: s.sourceLang,
     skipNoiseFilter: detectOnly,
   });
+}
+
+async function runBergamotHosted(texts: string[], from: string, to: string): Promise<string[]> {
+  if (import.meta.env.BROWSER === 'firefox') {
+    const { runBergamot } = await import('./bergamot-engine');
+    return runBergamot(texts, from, to);
+  }
+  await ensureOffscreen();
+  const r = (await browser.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'bergamot-translate',
+    texts,
+    from,
+    to,
+  })) as TranslateResp;
+  if (!r) throw new Error('No response from offscreen Bergamot translator');
+  if (!r.ok) throw new Error('Bergamot failed: ' + r.error);
+  return r.data;
 }
 
 // ------------------------------------------------------------------ image acquisition
@@ -213,15 +237,24 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
     console.debug(`[MT] local start (ocr: ${s.local.ocrEngine}, lang: ${s.sourceLang}->${s.targetLang}, translator: ${s.local.translator})`);
     regions = await detectRegions(bmp, s);
     const ocrMs = Date.now() - tOcr;
-    console.debug(`[MT] OCR done in ${ocrMs}ms (${regions.length} raw regions)`);
-    regions.forEach((r) => (r.original = applyReplace(r.original, ocrFix)));
-    regions = regions.filter((r) => r.original.trim());
-    const prot = regions.map((r) => protectTerms(r.original, terms));
+    const rawCount = regions.length;
+    regions.forEach((r) => {
+      r.original = normalizeOcrText(r.original, s.sourceLang);
+      r.original = applyReplace(r.original, ocrFix);
+    });
+    regions = regions.filter((r) => {
+      const orig = r.original.trim();
+      return Boolean(orig) && !isGarbageOcr(orig, s.sourceLang) && !shouldSkipStandalone(orig, s.sourceLang);
+    });
+    console.debug(`[MT] OCR done in ${ocrMs}ms (${rawCount} raw -> ${regions.length} kept regions)`);
+    const allTerms = [...terms, ...builtinTransliterationTerms(s.sourceLang)];
+    const prot = regions.map((r) => protectTerms(r.original, allTerms));
     const need = prot.map((p, i) => (p.exact === undefined ? i : -1)).filter((i) => i >= 0);
     const ctx: TranslateCtx = {
       settings: s,
       contextText: buildContext(s, o.host, o.tabId, false),
       builtin: o.builtin,
+      bergamot: runBergamotHosted,
     };
     // LLM-based translators get raw text + glossary in the prompt; MT engines get placeholders
     const llmish = s.local.translator === 'llm';
@@ -251,11 +284,18 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
         hints,
       }),
     );
+    regions = regions.filter((r) => {
+      const orig = normalizeOcrText(r.original ?? '', s.sourceLang);
+      if (!orig) return true;
+      return !isGarbageOcr(orig, s.sourceLang) && !shouldSkipStandalone(orig, s.sourceLang);
+    });
   }
 
   regions.forEach((r) => {
-    r.translated = applyReplace(r.translated ?? '', outFix).trim();
-    r.box = padBox(r.box as Box);
+    let tr = applyReplace(r.translated ?? '', outFix).trim();
+    if (s.targetLang === 'vi' && tr) tr = normalizeVietnamesePronouns(tr);
+    r.translated = tr;
+    r.box = padBox(r.box as Box, bmp.width, bmp.height);
   });
   regions = regions.filter((r) => r.translated);
   return { regions, mode: s.mode, elapsedMs: Date.now() - t0, warnings };

@@ -4,7 +4,7 @@ export type TargetLang = 'en' | 'vi';
 
 export type OcrEngine = 'tesseract' | 'paddle';
 export type TesseractPsm = '11' | '3' | '5' | '6';
-export type LocalTranslator = 'firefox-ml' | 'libretranslate' | 'chrome-builtin' | 'llm' | 'google-free' | 'none';
+export type LocalTranslator = 'bergamot' | 'firefox-ml' | 'libretranslate' | 'chrome-builtin' | 'llm' | 'none';
 export type FirefoxMlModel = 'nllb' | 'opus-mt';
 
 export type BoxFormat = 'norm1000' | 'norm1' | 'pixel';

@@ -6,8 +6,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/copy-ort.mjs && node scripts/download-models.mjs && node scripts/setup-tesseract.mjs && wxt prepare",
+    "postinstall": "node scripts/copy-ort.mjs && node scripts/download-models.mjs && node scripts/setup-tesseract.mjs && node scripts/download-bergamot.mjs && wxt prepare",
     "download-models": "node scripts/download-models.mjs",
+    "download-bergamot": "node scripts/download-bergamot.mjs",
     "setup-tesseract": "node scripts/setup-tesseract.mjs",
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",

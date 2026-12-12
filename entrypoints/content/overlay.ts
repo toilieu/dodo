@@ -23,12 +23,12 @@ export function overlayCss(o: OverlayStyle): string {
   font-family: ${o.fontFamily};
   font-weight: 600;
   line-height: 1.12;
-  border-radius: 8px;
+  border-radius: 6px;
   word-break: break-word; overflow-wrap: anywhere; hyphens: auto;
   ${o.uppercase ? 'text-transform: uppercase;' : ''}
   pointer-events: auto; cursor: pointer;
   transition: opacity .15s ease;
-  box-shadow: 0 0 2px 1px ${hexToRgba(o.bgColor, o.bgOpacity * 0.8)};
+  box-shadow: 0 0 3px 2px ${hexToRgba(o.bgColor, o.bgOpacity)};
 }
 .bubble span { display: block; max-width: 100%; }
 .bubble.peek { opacity: 0.06; }
@@ -59,12 +59,13 @@ export function overlayCss(o: OverlayStyle): string {
 export function fitText(el: HTMLElement, min: number, max: number) {
   const span = el.firstElementChild as HTMLElement | null;
   if (!span) return;
-  const w = el.clientWidth,
-    h = el.clientHeight;
-  if (!w || !h) return;
+  const cs = getComputedStyle(el);
+  const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  const h = el.clientHeight - (parseFloat(cs.paddingTop) || 0) - (parseFloat(cs.paddingBottom) || 0);
+  if (w <= 0 || h <= 0) return;
   let lo = min,
     hi = Math.max(min, Math.min(max, h));
-  const fits = () => span.scrollWidth <= el.clientWidth && span.offsetHeight <= el.clientHeight - 0.5;
+  const fits = () => span.scrollWidth <= w + 0.5 && span.offsetHeight <= h - 0.5;
   el.style.fontSize = hi + 'px';
   if (fits()) return;
   while (hi - lo > 0.5) {

@@ -50,14 +50,32 @@ export default defineContentScript({
 
     function contentRect(img: HTMLImageElement): DOMRect {
       const r = img.getBoundingClientRect();
-      const fit = getComputedStyle(img).objectFit;
-      if ((fit === 'contain' || fit === 'scale-down') && img.naturalWidth && img.naturalHeight) {
-        const s = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
+      const cs = getComputedStyle(img);
+      const bl = parseFloat(cs.borderLeftWidth) || 0;
+      const bt = parseFloat(cs.borderTopWidth) || 0;
+      const br = parseFloat(cs.borderRightWidth) || 0;
+      const bb = parseFloat(cs.borderBottomWidth) || 0;
+      const pl = parseFloat(cs.paddingLeft) || 0;
+      const pt = parseFloat(cs.paddingTop) || 0;
+      const pr = parseFloat(cs.paddingRight) || 0;
+      const pb = parseFloat(cs.paddingBottom) || 0;
+      const cx = r.left + bl + pl;
+      const cy = r.top + bt + pt;
+      const cw = Math.max(0, r.width - bl - br - pl - pr);
+      const ch = Math.max(0, r.height - bt - bb - pt - pb);
+      const fit = cs.objectFit;
+      if ((fit === 'contain' || fit === 'scale-down' || fit === 'none') && img.naturalWidth && img.naturalHeight) {
+        const s =
+          fit === 'none'
+            ? 1
+            : fit === 'scale-down'
+              ? Math.min(1, cw / img.naturalWidth, ch / img.naturalHeight)
+              : Math.min(cw / img.naturalWidth, ch / img.naturalHeight);
         const w = img.naturalWidth * s,
           h = img.naturalHeight * s;
-        return new DOMRect(r.left + (r.width - w) / 2, r.top + (r.height - h) / 2, w, h);
+        return new DOMRect(cx + (cw - w) / 2, cy + (ch - h) / 2, w, h);
       }
-      return r;
+      return new DOMRect(cx, cy, cw, ch);
     }
 
     function eligible(img: HTMLImageElement): boolean {

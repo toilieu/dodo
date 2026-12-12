@@ -14,6 +14,8 @@ export interface TranslateCtx {
   contextText: string;
   /** Chrome built-in Translator API, executed in the content script */
   builtin?: (texts: string[], from: string, to: string) => Promise<string[]>;
+  /** Offline Mozilla Bergamot WASM translator (offscreen on Chrome, in-process on Firefox) */
+  bergamot?: (texts: string[], from: string, to: string) => Promise<string[]>;
 }
 
 // ---------------------------------------------------------------- engines
@@ -123,18 +125,6 @@ async function libre(texts: string[], from: string, to: string, s: Settings): Pr
   return Array.isArray(t) ? t : [t];
 }
 
-async function googleFree(texts: string[], from: string, to: string): Promise<string[]> {
-  return Promise.all(
-    texts.map(async (q) => {
-      const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(q)}`;
-      const res = await fetch(u, { signal: AbortSignal.timeout(20_000) });
-      if (!res.ok) throw new Error(`Google HTTP ${res.status}`);
-      const data = await res.json();
-      return (data?.[0] ?? []).map((x: any) => x?.[0] ?? '').join('');
-    }),
-  );
-}
-
 function numbered(texts: string[]) {
   return texts.map((t, i) => `${i + 1}. ${t}`).join('\n');
 }
@@ -145,8 +135,12 @@ function pickArray(v: any, n: number): string[] | null {
   return arr.map((x: any) => (typeof x === 'string' ? x : x?.translation ?? x?.text ?? String(x)));
 }
 
+const VI_PRONOUN_RULE =
+  ' For Vietnamese, avoid guessing strict hierarchy pronouns (anh/em/chú/cháu) when speaker relationship is unclear: omit redundant subject pronouns where natural, or use neutral pronouns (tôi/cậu or mình/cậu).';
+
 async function llmTranslate(ep: Endpoint, texts: string[], to: string, ctx: string): Promise<string[]> {
-  const sys = `You translate manga dialogue into natural ${LANG_NAMES[to]}. The input lines come from OCR and may contain recognition errors; infer the intended meaning. Keep it short and natural, match each speaker's tone. Respond ONLY with JSON: {"translations": ["...", ...]} with exactly one entry per input line, same order.`;
+  const viRule = to === 'vi' ? VI_PRONOUN_RULE : '';
+  const sys = `You translate manga dialogue into natural ${LANG_NAMES[to]}. The input lines come from OCR and may contain recognition errors; infer the intended meaning. Keep it short and natural, match each speaker's tone.${viRule} Respond ONLY with JSON: {"translations": ["...", ...]} with exactly one entry per input line, same order.`;
   const user = `${ctx ? ctx + '\n\n' : ''}Lines:\n${numbered(texts)}`;
   const out = await chat(ep, [
     { role: 'system', content: sys },
@@ -159,7 +153,8 @@ async function llmTranslate(ep: Endpoint, texts: string[], to: string, ctx: stri
 
 /** Use a small LLM to polish machine translation with page context. Falls back to MT on any error. */
 async function llmRefine(ep: Endpoint, src: string[], mt: string[], to: string, ctx: string): Promise<string[]> {
-  const sys = `You are a manga translation editor. You get OCR'd source lines (may contain OCR errors) and a rough machine translation into ${LANG_NAMES[to]}. Fix mistranslations using the context of the whole page, make the dialogue natural and concise, keep names consistent. Respond ONLY with JSON: {"translations": ["...", ...]} with exactly one entry per line, same order.`;
+  const viRule = to === 'vi' ? VI_PRONOUN_RULE : '';
+  const sys = `You are a manga translation editor. You get OCR'd source lines (may contain OCR errors) and a rough machine translation into ${LANG_NAMES[to]}. Fix mistranslations using the context of the whole page, make the dialogue natural and concise, keep names consistent.${viRule} Respond ONLY with JSON: {"translations": ["...", ...]} with exactly one entry per line, same order.`;
   const lines = src.map((s, i) => `${i + 1}. SRC: ${s}\n   MT: ${mt[i]}`).join('\n');
   const out = await chat(ep, [
     { role: 'system', content: sys },
@@ -193,14 +188,15 @@ export async function translateLocal(texts: string[], ctx: TranslateCtx): Promis
       : rawBatch;
     let res: string[];
     switch (s.local.translator) {
+      case 'bergamot':
+        if (!ctx.bergamot) throw new Error('Offline Bergamot translator is not available here');
+        res = await ctx.bergamot(batch, from, to);
+        break;
       case 'firefox-ml':
         res = await firefoxMl(batch, from, to, s);
         break;
       case 'libretranslate':
         res = await libre(batch, from, to, s);
-        break;
-      case 'google-free':
-        res = await googleFree(batch, from, to);
         break;
       case 'chrome-builtin':
         if (!ctx.builtin) throw new Error('Chrome built-in translator is not available here');

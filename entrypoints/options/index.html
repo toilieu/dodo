@@ -33,15 +33,15 @@
           </label>
           <label>Source language
             <select data-path="sourceLang">
+              <option value="auto">Auto (Japanese + English)</option>
               <option value="ja">Japanese</option>
               <option value="en">English</option>
-              <option value="auto">Auto (Japanese + English)</option>
             </select>
           </label>
           <label>Target language
             <select data-path="targetLang">
-              <option value="en">English</option>
               <option value="vi">Vietnamese</option>
+              <option value="en">English</option>
             </select>
           </label>
           <label>Previous pages given as context (LLM/VLM)
@@ -110,7 +110,7 @@
               <option value="libretranslate">LibreTranslate / Argos (self-hosted)</option>
               <option value="chrome-builtin">Chrome built-in Translator (on-device, Chrome 138+)</option>
               <option value="llm">Small LLM (OpenAI-compatible, CPU)</option>
-              <option value="google-free">Google Translate (online, no key)</option>
+              <option value="bergamot">Bergamot (offline WASM — Chrome &amp; Firefox)</option>
               <option value="none">None (OCR only)</option>
             </select>
           </label>

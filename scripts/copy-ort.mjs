@@ -8,7 +8,12 @@ const require = createRequire(import.meta.url);
 const outDir = join(process.cwd(), 'public', 'ort');
 mkdirSync(outDir, { recursive: true });
 
-const files = ['ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs'];
+const files = [
+  'ort-wasm-simd-threaded.wasm',
+  'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.jsep.wasm',
+  'ort-wasm-simd-threaded.jsep.mjs',
+];
 
 for (const f of files) {
   const src = require.resolve(`onnxruntime-web/${f}`);
