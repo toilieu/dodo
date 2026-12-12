@@ -219,50 +219,97 @@ export function postprocessDb(
 // ------------------------------------------------------------------ CTC Recognition
 
 const REC_H = 48;
+const REC_BATCH = 8;
 
-async function recognizeBox(
+interface CropPrep {
+  box: DetBox;
+  recW: number;
+  vertical: boolean;
+}
+
+async function recognizeBoxes(
   bmp: ImageBitmap,
-  box: DetBox,
+  boxes: DetBox[],
   recSession: ort.InferenceSession,
   dict: string[],
-): Promise<{ text: string; confidence: number }> {
-  const bw = box.x1 - box.x0;
-  const bh = box.y1 - box.y0;
-  const vertical = bh / bw >= 1.5;
+): Promise<OcrLine[]> {
+  // Prepare and sort by target width so mini-batches have minimal padding waste
+  const items: CropPrep[] = boxes
+    .map((box) => {
+      const bw = box.x1 - box.x0;
+      const bh = box.y1 - box.y0;
+      const vertical = bh / bw >= 1.5;
+      const cropW = vertical ? bh : bw;
+      const cropH = vertical ? bw : bh;
+      const recW = Math.min(1280, Math.max(16, Math.round(cropW * (REC_H / cropH))));
+      return { box, recW, vertical };
+    })
+    .sort((a, b) => a.recW - b.recW);
 
-  // For tall vertical text lines, rotate 90° CCW so top->bottom becomes left->right (PaddleOCR convention)
-  const cropW = vertical ? bh : bw;
-  const cropH = vertical ? bw : bh;
-  const recW = Math.min(1280, Math.max(16, Math.round(cropW * (REC_H / cropH))));
+  const reusable = new OffscreenCanvas(320, REC_H);
+  const ctx = reusable.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+  const results: OcrLine[] = [];
 
-  const { ctx } = makeCanvas(recW, REC_H);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, recW, REC_H);
-  if (vertical) {
-    ctx.save();
-    ctx.translate(0, REC_H);
-    ctx.rotate(-Math.PI / 2);
-    ctx.drawImage(bmp, box.x0, box.y0, bw, bh, 0, 0, REC_H, recW);
-    ctx.restore();
-  } else {
-    ctx.drawImage(bmp, box.x0, box.y0, bw, bh, 0, 0, recW, REC_H);
+  for (let start = 0; start < items.length; start += REC_BATCH) {
+    const chunk = items.slice(start, start + REC_BATCH);
+    const batchSize = chunk.length;
+    const maxW = chunk[batchSize - 1].recW;
+    // Pad width to multiple of 4 for SIMD alignment
+    const padW = Math.ceil(maxW / 4) * 4;
+    if (reusable.width < padW) reusable.width = padW;
+
+    const plane = REC_H * padW;
+    const input = new Float32Array(batchSize * 3 * plane);
+
+    for (let b = 0; b < batchSize; b++) {
+      const { box, recW, vertical } = chunk[b];
+      const bw = box.x1 - box.x0;
+      const bh = box.y1 - box.y0;
+
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, recW, REC_H);
+      if (vertical) {
+        ctx.save();
+        ctx.translate(0, REC_H);
+        ctx.rotate(-Math.PI / 2);
+        ctx.drawImage(bmp, box.x0, box.y0, bw, bh, 0, 0, REC_H, recW);
+        ctx.restore();
+      } else {
+        ctx.drawImage(bmp, box.x0, box.y0, bw, bh, 0, 0, recW, REC_H);
+      }
+
+      const { data } = ctx.getImageData(0, 0, recW, REC_H);
+      const batchOff = b * 3 * plane;
+      for (let y = 0; y < REC_H; y++) {
+        const rowSrc = y * recW * 4;
+        const rowDst = y * padW;
+        for (let x = 0; x < recW; x++) {
+          const p = rowSrc + x * 4;
+          const idx = rowDst + x;
+          input[batchOff + idx] = (data[p] / 255 - 0.5) / 0.5;
+          input[batchOff + plane + idx] = (data[p + 1] / 255 - 0.5) / 0.5;
+          input[batchOff + 2 * plane + idx] = (data[p + 2] / 255 - 0.5) / 0.5;
+        }
+        // Remaining x in [recW, padW) stays 0.0 (neutral gray in [-1, 1], matches PaddleOCR padding)
+      }
+    }
+
+    const tensor = new ort.Tensor('float32', input, [batchSize, 3, REC_H, padW]);
+    const outMap = await recSession.run({ [recSession.inputNames[0]]: tensor });
+    const out = outMap[recSession.outputNames[0]];
+    const [, steps, classes] = out.dims;
+    const logits = out.data as Float32Array;
+    const stride = steps * classes;
+
+    for (let b = 0; b < batchSize; b++) {
+      const { text, confidence } = ctcDecode(logits.subarray(b * stride, (b + 1) * stride), steps, classes, dict);
+      if (!text) continue;
+      const box = chunk[b].box;
+      results.push({ text, confidence, x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 });
+    }
   }
 
-  const { data } = ctx.getImageData(0, 0, recW, REC_H);
-  const area = recW * REC_H;
-  const input = new Float32Array(3 * area);
-  for (let i = 0; i < area; i++) {
-    const p = i * 4;
-    input[i] = (data[p] / 255 - 0.5) / 0.5;
-    input[area + i] = (data[p + 1] / 255 - 0.5) / 0.5;
-    input[2 * area + i] = (data[p + 2] / 255 - 0.5) / 0.5;
-  }
-
-  const tensor = new ort.Tensor('float32', input, [1, 3, REC_H, recW]);
-  const outMap = await recSession.run({ [recSession.inputNames[0]]: tensor });
-  const out = outMap[recSession.outputNames[0]];
-  const [, steps, classes] = out.dims;
-  return ctcDecode(out.data as Float32Array, steps, classes, dict);
+  return results;
 }
 
 export function ctcDecode(
@@ -302,34 +349,39 @@ export function ctcDecode(
 
 // ------------------------------------------------------------------ Public API
 
+async function executeOcr(bmp: ImageBitmap, req: Omit<OcrRequest, 'dataUrl'>): Promise<OcrResponse> {
+  const lang: 'en' | 'ja' = req.lang === 'en' ? 'en' : 'ja';
+  const urls = resolveUrls(lang, req.modelBaseUrl);
+  const detSession = await getSession(urls.det);
+  const boxes = await detectBoxes(bmp, detSession, {
+    maxSide: req.detMaxSide,
+    detThresh: req.detThresh,
+    boxThresh: req.boxThresh,
+    unclipRatio: req.unclipRatio,
+  });
+
+  let blocks: OcrLine[] = [];
+  if (req.detectOnly) {
+    blocks = boxes.map((b) => ({ text: '', confidence: b.score * 100, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }));
+  } else if (boxes.length) {
+    const [recSession, dict] = await Promise.all([getSession(urls.rec), getDict(urls.dict)]);
+    blocks = await recognizeBoxes(bmp, boxes, recSession, dict);
+  }
+  return { width: bmp.width, height: bmp.height, blocks };
+}
+
+/** Fast path when running in the same process (Firefox background page): avoids PNG encode/decode. */
+export function runOcrBitmap(bmp: ImageBitmap, req: Omit<OcrRequest, 'dataUrl'>): Promise<OcrResponse> {
+  const job = chain.then(() => executeOcr(bmp, req));
+  chain = job.catch(() => {});
+  return job;
+}
+
 export function runOcr(req: OcrRequest): Promise<OcrResponse> {
   const job = chain.then(async () => {
-    const lang: 'en' | 'ja' = req.lang === 'en' ? 'en' : 'ja';
-    const urls = resolveUrls(lang, req.modelBaseUrl);
     const bmp = await decodeImage(req.dataUrl);
     try {
-      const detSession = await getSession(urls.det);
-      const boxes = await detectBoxes(bmp, detSession, {
-        maxSide: req.detMaxSide,
-        detThresh: req.detThresh,
-        boxThresh: req.boxThresh,
-        unclipRatio: req.unclipRatio,
-      });
-
-      const blocks: OcrLine[] = [];
-      if (req.detectOnly) {
-        for (const b of boxes) {
-          blocks.push({ text: '', confidence: b.score * 100, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
-        }
-      } else if (boxes.length) {
-        const [recSession, dict] = await Promise.all([getSession(urls.rec), getDict(urls.dict)]);
-        for (const b of boxes) {
-          const { text, confidence } = await recognizeBox(bmp, b, recSession, dict);
-          if (!text) continue;
-          blocks.push({ text, confidence, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 });
-        }
-      }
-      return { width: bmp.width, height: bmp.height, blocks };
+      return await executeOcr(bmp, req);
     } finally {
       bmp.close();
     }

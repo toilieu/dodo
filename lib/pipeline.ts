@@ -38,23 +38,8 @@ async function ensureOffscreen() {
   await creatingOffscreen;
 }
 
-async function ocr(req: OcrRequest): Promise<OcrResponse> {
-  if (import.meta.env.BROWSER === 'firefox') {
-    // Firefox event page: runs ONNX Runtime WebAssembly directly
-    const { runOcr } = await import('./ocr-engine');
-    return runOcr(req);
-  }
-  await ensureOffscreen();
-  const r = (await browser.runtime.sendMessage({ target: 'offscreen', type: 'ocr', req })) as OcrResp;
-  if (!r) throw new Error('No response from OCR document');
-  if (!r.ok) throw new Error('OCR failed: ' + r.error);
-  return r.data;
-}
-
 async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false): Promise<Region[]> {
-  const img = await renderScaled(bmp, { maxDim: Math.max(s.local.detMaxSide * 2, 2000), type: 'image/png' });
-  const res = await ocr({
-    dataUrl: img.dataUrl,
+  const params: Omit<OcrRequest, 'dataUrl'> = {
     lang: s.sourceLang,
     detMaxSide: s.local.detMaxSide,
     detThresh: s.local.detThresh,
@@ -62,9 +47,25 @@ async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false):
     unclipRatio: s.local.unclipRatio,
     modelBaseUrl: s.local.modelBaseUrl,
     detectOnly,
-  });
+  };
+  let res: OcrResponse;
+  if (import.meta.env.BROWSER === 'firefox') {
+    const { runOcrBitmap } = await import('./ocr-engine');
+    res = await runOcrBitmap(bmp, params);
+  } else {
+    const img = await renderScaled(bmp, { maxDim: Math.max(s.local.detMaxSide * 2, 2000), type: 'image/jpeg', quality: 0.92 });
+    await ensureOffscreen();
+    const r = (await browser.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'ocr',
+      req: { ...params, dataUrl: img.dataUrl },
+    })) as OcrResp;
+    if (!r) throw new Error('No response from OCR document');
+    if (!r.ok) throw new Error('OCR failed: ' + r.error);
+    res = r.data;
+  }
   const cjk = s.sourceLang !== 'en';
-  return groupOcr(res.blocks, img.width, img.height, {
+  return groupOcr(res.blocks, res.width, res.height, {
     minConfidence: s.local.minConfidence,
     mergeGap: s.local.mergeGap,
     cjk,
@@ -200,7 +201,9 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
   let regions: Region[];
 
   if (s.mode === 'local') {
+    const tOcr = Date.now();
     regions = await detectRegions(bmp, s);
+    const ocrMs = Date.now() - tOcr;
     regions.forEach((r) => (r.original = applyReplace(r.original, ocrFix)));
     regions = regions.filter((r) => r.original.trim());
     const prot = regions.map((r) => protectTerms(r.original, terms));
@@ -213,7 +216,10 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
     // LLM-based translators get raw text + glossary in the prompt; MT engines get placeholders
     const llmish = s.local.translator === 'llm';
     const inputs = need.map((i) => (llmish ? regions[i].original : prot[i].text));
+    const tTr = Date.now();
     const { out, warnings: w } = await translateLocal(inputs, ctx);
+    const trMs = Date.now() - tTr;
+    console.debug(`[MT] local done in ${Date.now() - t0}ms (ocr: ${ocrMs}ms, translate: ${trMs}ms, regions: ${regions.length})`);
     warnings.push(...w);
     need.forEach((i, k) => (regions[i].translated = llmish ? out[k] : prot[i].restore(out[k] ?? '')));
     prot.forEach((p, i) => {

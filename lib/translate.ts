@@ -68,11 +68,26 @@ async function firefoxMlRun(texts: string[], modelId: string, opts?: Record<stri
     });
     loadedFirefoxModel = modelId;
   }
+  // Greedy decoding (num_beams: 1) is ~3x faster on CPU than default beam search.
+  const runOpts = { num_beams: 1, max_new_tokens: 128, ...opts };
+  const extract = (item: any) => String(item?.translation_text ?? item?.generated_text ?? item ?? '').trim();
+
+  // Try batched inference first (one IPC + batched encoder/decoder pass)
+  if (texts.length > 1) {
+    try {
+      const res = await ml.runEngine({ args: [texts], options: runOpts });
+      if (Array.isArray(res) && res.length === texts.length) {
+        return res.map(extract);
+      }
+    } catch {
+      // Fall through to sequential calls if this runtime/model doesn't accept array input
+    }
+  }
+
   const out: string[] = [];
   for (const t of texts) {
-    const res = await ml.runEngine(opts ? { args: [t], options: opts } : { args: [t] });
-    const first = Array.isArray(res) ? res[0] : res;
-    out.push(String(first?.translation_text ?? first?.generated_text ?? first ?? '').trim());
+    const res = await ml.runEngine({ args: [t], options: runOpts });
+    out.push(extract(Array.isArray(res) ? res[0] : res));
   }
   return out;
 }
