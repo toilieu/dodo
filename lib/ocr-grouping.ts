@@ -66,12 +66,31 @@ export function groupOcr(
   const near = (a: Group, b: Group) => {
     const gapX = Math.max(0, Math.max(a.x0 - b.x1, b.x0 - a.x1));
     const gapY = Math.max(0, Math.max(a.y0 - b.y1, b.y0 - a.y1));
-    if (gapX <= baseGap && gapY <= baseGap) return true;
+    const overlapX = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
+    const overlapY = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+    const minW = Math.max(1, Math.min(a.x1 - a.x0, b.x1 - b.x0));
+    const minH = Math.max(1, Math.min(a.y1 - a.y0, b.y1 - b.y0));
     const cs = Math.max(a.charSize, b.charSize);
-    // Horizontal lines stacked vertically inside the same bubble
-    if (gapX <= Math.max(baseGap, cs * 0.6) && gapY <= Math.max(baseGap, cs * 1.4)) return true;
-    // Vertical CJK columns side-by-side inside the same bubble
-    if (gapY <= Math.max(baseGap, cs * 0.6) && gapX <= Math.max(baseGap, cs * 1.6)) return true;
+
+    const isCjkPair =
+      opts.lang === 'ja' ||
+      (opts.lang === 'auto' && (a.parts.some((p) => isCjk(p.text)) || b.parts.some((p) => isCjk(p.text))));
+
+    if (isCjkPair) {
+      if (gapX <= baseGap && gapY <= baseGap) return true;
+      // Vertical CJK columns side-by-side inside the same bubble
+      if (gapY <= Math.max(baseGap, cs * 0.6) && gapX <= Math.max(baseGap, cs * 1.6)) return true;
+      // Horizontal CJK lines stacked vertically
+      if (overlapX >= minW * 0.2 && gapY <= Math.max(baseGap, cs * 1.4)) return true;
+      return false;
+    }
+
+    // Horizontal (Latin/English) text:
+    // 1. Lines stacked vertically inside the same bubble MUST overlap horizontally
+    //    (prevents merging two side-by-side speech bubbles and interleaving their lines).
+    if (overlapX >= minW * 0.2 && gapY <= Math.max(baseGap, cs * 1.35)) return true;
+    // 2. Words on the same horizontal row (same baseline) within word-spacing distance.
+    if (overlapY >= minH * 0.5 && gapX <= Math.min(baseGap, cs * 0.9)) return true;
     return false;
   };
 

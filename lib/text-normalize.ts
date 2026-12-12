@@ -1,5 +1,5 @@
-import keepWordsEn from './data/keep-words-en.json';
-import keepWordsJa from './data/keep-words-ja.json';
+import keepWordsEn from './data/keep-words-en.json' with { type: 'json' };
+import keepWordsJa from './data/keep-words-ja.json' with { type: 'json' };
 import type { DictEntry, SourceLang } from './types';
 
 const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff]/;
@@ -98,8 +98,28 @@ const VALID_NO_VOWEL_EN = new Set([
   'zzz',
 ]);
 
-// Hyphenated words that should NOT be joined when de-hyphenating line breaks
+// Hyphenated words and honorific suffixes that should keep their hyphen when joining lines
 const KEEP_HYPHEN_EN = new Set(['bye-bye', 'uh-huh', 'uh-uh']);
+const KEEP_HYPHEN_SUFFIX_EN = new Set([
+  'senpai',
+  'kouhai',
+  'sensei',
+  'san',
+  'kun',
+  'chan',
+  'sama',
+  'dono',
+  'tan',
+  'chi',
+  'pyon',
+  'shi',
+  'nii',
+  'nee',
+  'niisan',
+  'neesan',
+  'niichan',
+  'neechan',
+]);
 
 function resolveLang(text: string, lang: SourceLang): 'ja' | 'en' {
   if (lang === 'ja' || lang === 'en') return lang;
@@ -139,9 +159,11 @@ export function normalizeOcrText(raw: string, lang: SourceLang = 'auto'): string
   const eff = resolveLang(t, lang);
 
   if (eff === 'en') {
-    // Fix line-break hyphenation ("some- thing" -> "something"), except intentional hyphenated words
-    t = t.replace(/\b([a-zA-Z]{2,})-\s+([a-zA-Z]{2,})\b/g, (m, a, b) =>
-      KEEP_HYPHEN_EN.has(`${a}-${b}`.toLowerCase()) ? `${a}-${b}` : `${a}${b}`,
+    // Fix line-break hyphenation ("some- thing" -> "something"), except intentional hyphenated words / JP honorifics
+    t = t.replace(/\b([a-zA-Z]{2,})-\s+([a-zA-Z]{2,})\b/g, (_m, a, b) =>
+      KEEP_HYPHEN_EN.has(`${a}-${b}`.toLowerCase()) || KEEP_HYPHEN_SUFFIX_EN.has(b.toLowerCase())
+        ? `${a}-${b}`
+        : `${a}${b}`,
     );
 
     // Fix pipe "|" misread for "I" in manga uppercase lettering (e.g., "|'M", "|T", "W|LL", " | ")
@@ -150,17 +172,19 @@ export function normalizeOcrText(raw: string, lang: SourceLang = 'auto'): string
       .replace(/(^|\s)\|(?=['a-zA-Z])/g, '$1I')
       .replace(/(?<=[a-zA-Z])\|(?=[a-zA-Z]|$)/g, 'I');
 
-    // Fix digits misread inside English words: 0 -> O, 1 -> I, 5 -> S (only when flanked by letters)
+    // Fix digits misread inside English words: 0 -> O, 1 -> I, 5 -> S
     t = t
-      .replace(/(?<=[A-Za-z])0(?=[A-Za-z])/g, (m, offset, str) => {
+      .replace(/(?<=[A-Za-z])0(?=[A-Za-z])/g, (_m, offset, str) => {
         const prev = str[offset - 1];
         return prev >= 'a' && prev <= 'z' ? 'o' : 'O';
       })
-      .replace(/(?<=[A-Za-z])1(?=[A-Za-z])/g, (m, offset, str) => {
+      .replace(/(?<=[A-Z]{2})0(?=\b)/g, 'O')
+      .replace(/\b([NSDGTW])0\b/g, '$1O')
+      .replace(/(?<=[A-Za-z])1(?=[A-Za-z])/g, (_m, offset, str) => {
         const prev = str[offset - 1];
         return prev >= 'a' && prev <= 'z' ? 'i' : 'I';
       })
-      .replace(/(?<=[A-Za-z])5(?=[A-Za-z])/g, (m, offset, str) => {
+      .replace(/(?<=[A-Za-z])5(?=[A-Za-z])/g, (_m, offset, str) => {
         const prev = str[offset - 1];
         return prev >= 'a' && prev <= 'z' ? 's' : 'S';
       });
@@ -347,14 +371,23 @@ export function normalizeVietnamesePronouns(text: string): string {
     t = t.replace(re, (_, rest: string) => rest.charAt(0).toUpperCase() + rest.slice(1));
   }
 
-  // 2. Soften stiff MT pronouns ("quý vị", "ngài ấy", "bạn" -> neutral "cậu" / "họ")
+  // 2. Soften stiff MT pronouns ("quý vị", "các bạn", "bạn" -> neutral "cậu" / "mọi người")
+  // Carefully avoid replacing "bạn" when used as the noun "friend" (e.g. "là bạn", "trở thành bạn", "người bạn", "bạn bè").
+  const NOUN_BAN_BEFORE =
+    /(?:^|\s)(?:là|thành|trở thành|làm|người|một|những|của|như|kết|tình|đôi|đứa|thằng|con|hai|mấy|nhóm)\s+$/i;
+  const NOUN_BAN_AFTER = /^\s+(?:bè|thân|học|cùng|gái|trai|đồng|tốt|mới|cũ|thời|nhỏ|ấy|đó|này)\b/i;
+
   t = t
     .replace(/\bQuý vị\b/g, 'Mọi người')
     .replace(/\bquý vị\b/g, 'mọi người')
     .replace(/\bCác bạn\b/g, 'Các cậu')
     .replace(/\bcác bạn\b/g, 'các cậu')
-    .replace(/\bBạn\b(?!\s+(?:bè|thân|học|cùng|gái|trai|đồng))/g, 'Cậu')
-    .replace(/\bbạn\b(?!\s+(?:bè|thân|học|cùng|gái|trai|đồng))/g, 'cậu');
+    .replace(/\b(Bạn|bạn)\b/g, (match, _p1, offset: number, str: string) => {
+      const before = str.slice(Math.max(0, offset - 20), offset);
+      const after = str.slice(offset + match.length, offset + match.length + 16);
+      if (NOUN_BAN_BEFORE.test(before) || NOUN_BAN_AFTER.test(after)) return match;
+      return match[0] === 'B' ? 'Cậu' : 'cậu';
+    });
 
   return t.replace(/\s+/g, ' ').trim();
 }
