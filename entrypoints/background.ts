@@ -29,7 +29,7 @@ async function handleProcess(req: Extract<BgRequest, { type: 'process' }>, sende
   const settings = await getSettings();
   const tabId: number = sender.tab?.id ?? -1;
   const key = req.cacheKey
-    ? `${req.cacheKey}|${settings.mode}|${settings.sourceLang}|${settings.targetLang}|${JSON.stringify(settings.dictionary).length}`
+    ? `${req.cacheKey}|${settings.mode}|${settings.local.ocrEngine}|${settings.local.translator}|${settings.sourceLang}|${settings.targetLang}|${JSON.stringify(settings.dictionary).length}`
     : '';
   if (key && cache.has(key)) return { ok: true, data: cache.get(key)! };
 

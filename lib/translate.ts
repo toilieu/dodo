@@ -115,6 +115,7 @@ async function libre(texts: string[], from: string, to: string, s: Settings): Pr
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ q: texts, source: from, target: to, format: 'text', api_key: s.local.libreApiKey || undefined }),
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`LibreTranslate HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
@@ -126,7 +127,7 @@ async function googleFree(texts: string[], from: string, to: string): Promise<st
   return Promise.all(
     texts.map(async (q) => {
       const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${from}&tl=${to}&dt=t&q=${encodeURIComponent(q)}`;
-      const res = await fetch(u);
+      const res = await fetch(u, { signal: AbortSignal.timeout(20_000) });
       if (!res.ok) throw new Error(`Google HTTP ${res.status}`);
       const data = await res.json();
       return (data?.[0] ?? []).map((x: any) => x?.[0] ?? '').join('');

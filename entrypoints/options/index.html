@@ -27,7 +27,7 @@
         <div class="grid">
           <label>Mode
             <select data-path="mode">
-              <option value="local">Local – PaddleOCR (CPU/WASM) + translator + dictionary (+ small LLM)</option>
+              <option value="local">Local – Tesseract 5 / PaddleOCR (CPU/WASM) + translator + dictionary (+ small LLM)</option>
               <option value="vlm">VLM – vision model via OpenAI-compatible API</option>
             </select>
           </label>
@@ -61,9 +61,23 @@
       <!-- ============================================================ LOCAL -->
       <section id="local">
         <h2>Local mode</h2>
-        <h3>OCR (PaddleOCR via ONNX Runtime WebAssembly, runs on CPU in the browser)</h3>
-        <p class="hint">Models (~15 MB total: PP-OCRv4 det + Japanese/English mobile rec) download on first use and are cached in IndexedDB.</p>
+        <h3>OCR (runs offline on CPU in the browser)</h3>
+        <p class="hint">Tesseract 5 (WASM LSTM, bundled with <code>eng</code>, <code>jpn</code>, <code>jpn_vert</code>) is the default for stability. PaddleOCR (PP-OCRv4/v3/v5 ONNX) is also bundled offline.</p>
         <div class="grid">
+          <label>OCR engine
+            <select data-path="local.ocrEngine">
+              <option value="tesseract">Tesseract 5 (WASM LSTM, default)</option>
+              <option value="paddle">PaddleOCR (ONNX Runtime WASM)</option>
+            </select>
+          </label>
+          <label>Tesseract page segmentation (PSM)
+            <select data-path="local.tessPsm">
+              <option value="11">11 – Sparse text (best for manga bubbles)</option>
+              <option value="3">3 – Automatic page segmentation</option>
+              <option value="5">5 – Single vertical text block</option>
+              <option value="6">6 – Single uniform text block</option>
+            </select>
+          </label>
           <label>Detector max image side (px)
             <input type="number" min="320" max="2048" step="64" data-path="local.detMaxSide" />
           </label>
@@ -82,8 +96,8 @@
           <label>Merge distance (fraction of width)
             <input type="number" min="0" max="0.2" step="0.005" data-path="local.mergeGap" />
           </label>
-          <label>Custom models base URL (optional, for offline use)
-            <input type="text" placeholder="http://localhost:8000/models" data-path="local.modelBaseUrl" />
+          <label>Custom models base URL (optional — bundled offline by default)
+            <input type="text" placeholder="Leave empty for bundled models" data-path="local.modelBaseUrl" />
           </label>
           <div class="btns"><button id="clearModels">Clear cached OCR models</button></div>
         </div>

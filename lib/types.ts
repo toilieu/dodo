@@ -2,6 +2,8 @@ export type Mode = 'local' | 'vlm';
 export type SourceLang = 'auto' | 'ja' | 'en';
 export type TargetLang = 'en' | 'vi';
 
+export type OcrEngine = 'tesseract' | 'paddle';
+export type TesseractPsm = '11' | '3' | '5' | '6';
 export type LocalTranslator = 'firefox-ml' | 'libretranslate' | 'chrome-builtin' | 'llm' | 'google-free' | 'none';
 export type FirefoxMlModel = 'nllb' | 'opus-mt';
 
@@ -57,6 +59,10 @@ export interface Settings {
   targetLang: TargetLang;
 
   local: {
+    /** OCR backend: Tesseract 5 (WASM LSTM, bundled offline) or PaddleOCR (ONNX WASM) */
+    ocrEngine: OcrEngine;
+    /** Tesseract 5 page segmentation mode (11=sparse text, 3=auto, 5=vertical block, 6=uniform block) */
+    tessPsm: TesseractPsm;
     /** Max image side sent to PaddleOCR DBNet detector (px, rounded to multiple of 32) */
     detMaxSide: number;
     /** DBNet pixel probability threshold (0..1) */
@@ -144,6 +150,8 @@ export interface OcrLine {
 export interface OcrRequest {
   dataUrl: string;
   lang: SourceLang;
+  engine?: OcrEngine;
+  tessPsm?: TesseractPsm;
   detMaxSide: number;
   detThresh: number;
   boxThresh: number;

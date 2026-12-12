@@ -22,6 +22,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sourceLang: 'ja',
   targetLang: 'en',
   local: {
+    ocrEngine: 'tesseract',
+    tessPsm: '11',
     detMaxSide: 960,
     detThresh: 0.3,
     boxThresh: 0.5,
@@ -29,7 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
     minConfidence: 50,
     mergeGap: 0.015,
     modelBaseUrl: '',
-    translator: import.meta.env.BROWSER === 'firefox' ? 'firefox-ml' : 'libretranslate',
+    translator: import.meta.env.BROWSER === 'firefox' ? 'google-free' : 'libretranslate',
     firefoxMlModel: 'nllb',
     libreUrl: 'http://localhost:5000',
     libreApiKey: '',

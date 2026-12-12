@@ -2,5 +2,7 @@ node_modules/
 .output/
 .wxt/
 public/ort/
+public/models/
+public/tesseract/
 *.zip
 .DS_Store

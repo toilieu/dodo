@@ -43,12 +43,15 @@ async function putCached(key: string, data: ArrayBuffer): Promise<void> {
 }
 
 export async function fetchCachedBytes(url: string): Promise<Uint8Array> {
-  const cached = await getCached(url);
-  if (cached) return new Uint8Array(cached);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to download model (${res.status}): ${url}`);
+  const isLocal = url.startsWith('chrome-extension://') || url.startsWith('moz-extension://');
+  if (!isLocal) {
+    const cached = await getCached(url);
+    if (cached) return new Uint8Array(cached);
+  }
+  const res = await fetch(url, isLocal ? undefined : { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Failed to load model (${res.status}): ${url}`);
   const buf = await res.arrayBuffer();
-  await putCached(url, buf);
+  if (!isLocal) await putCached(url, buf);
   return new Uint8Array(buf);
 }
 

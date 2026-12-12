@@ -12,6 +12,7 @@
   :root { --bg: #17171c; --fg: #ececf1; --muted: #9a9aab; --line: #2c2c36; --field: #22222a; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; width: 320px; padding: 14px; font: 13px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--fg); display: flex; flex-direction: column; gap: 10px; }
 header { display: flex; gap: 10px; align-items: center; }
 .logo { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 12px; background: linear-gradient(135deg, var(--accent), var(--accent2)); }

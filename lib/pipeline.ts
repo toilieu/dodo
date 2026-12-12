@@ -39,8 +39,11 @@ async function ensureOffscreen() {
 }
 
 async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false): Promise<Region[]> {
+  const engine = detectOnly ? 'paddle' : s.local.ocrEngine;
   const params: Omit<OcrRequest, 'dataUrl'> = {
     lang: s.sourceLang,
+    engine,
+    tessPsm: s.local.tessPsm,
     detMaxSide: s.local.detMaxSide,
     detThresh: s.local.detThresh,
     boxThresh: s.local.boxThresh,
@@ -50,8 +53,13 @@ async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false):
   };
   let res: OcrResponse;
   if (import.meta.env.BROWSER === 'firefox') {
-    const { runOcrBitmap } = await import('./ocr-engine');
-    res = await runOcrBitmap(bmp, params);
+    if (engine === 'tesseract') {
+      const { runTesseractBitmap } = await import('./tesseract-engine');
+      res = await runTesseractBitmap(bmp, params);
+    } else {
+      const { runOcrBitmap } = await import('./ocr-engine');
+      res = await runOcrBitmap(bmp, params);
+    }
   } else {
     const img = await renderScaled(bmp, { maxDim: Math.max(s.local.detMaxSide * 2, 2000), type: 'image/jpeg', quality: 0.92 });
     await ensureOffscreen();
@@ -105,7 +113,7 @@ async function fetchImage(url: string, pageUrl: string): Promise<Blob> {
     console.debug('[MT] referer rule failed', e);
   }
   try {
-    const res = await fetch(url, { credentials: 'include', cache: 'force-cache' });
+    const res = await fetch(url, { credentials: 'include', cache: 'force-cache', signal: AbortSignal.timeout(30_000) });
     if (!res.ok) throw new PipelineError(`Image HTTP ${res.status}`, 'FETCH_FAILED');
     const blob = await res.blob();
     if (!blob.type.startsWith('image/') && blob.size < 1000) throw new PipelineError('Not an image', 'FETCH_FAILED');
@@ -202,8 +210,10 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
 
   if (s.mode === 'local') {
     const tOcr = Date.now();
+    console.debug(`[MT] local start (ocr: ${s.local.ocrEngine}, lang: ${s.sourceLang}->${s.targetLang}, translator: ${s.local.translator})`);
     regions = await detectRegions(bmp, s);
     const ocrMs = Date.now() - tOcr;
+    console.debug(`[MT] OCR done in ${ocrMs}ms (${regions.length} raw regions)`);
     regions.forEach((r) => (r.original = applyReplace(r.original, ocrFix)));
     regions = regions.filter((r) => r.original.trim());
     const prot = regions.map((r) => protectTerms(r.original, terms));

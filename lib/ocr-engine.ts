@@ -8,21 +8,19 @@ import { browser } from 'wxt/browser';
 import { fetchCachedBytes, fetchCachedText } from './model-cache';
 import type { OcrLine, OcrRequest, OcrResponse } from './types';
 
-const DEFAULT_URLS = {
-  det: 'https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx',
-  en: {
-    rec: 'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/english/rec.onnx',
-    dict: 'https://huggingface.co/monkt/paddleocr-onnx/resolve/main/languages/english/dict.txt',
-  },
-  ja: {
-    rec: 'https://huggingface.co/breezedeus/cnocr-ppocr-japan_PP-OCRv3/resolve/main/japan_PP-OCRv3_rec_infer.onnx',
-    dict: 'https://cdn.jsdelivr.net/gh/PaddlePaddle/PaddleOCR@release/2.7/ppocr/utils/dict/japan_dict.txt',
-  },
-};
+function bundledUrl(file: string): string {
+  return browser.runtime.getURL(`/models/${file}` as any);
+}
 
 function resolveUrls(lang: 'en' | 'ja', baseUrl: string) {
   const b = baseUrl.trim().replace(/\/+$/, '');
-  if (!b) return { det: DEFAULT_URLS.det, ...DEFAULT_URLS[lang] };
+  if (!b) {
+    return {
+      det: bundledUrl('det.onnx'),
+      rec: bundledUrl(`rec_${lang}.onnx`),
+      dict: bundledUrl(`dict_${lang}.txt`),
+    };
+  }
   return {
     det: `${b}/det.onnx`,
     rec: `${b}/rec_${lang}.onnx`,

@@ -13,6 +13,7 @@
   :root { --bg: #111116; --card: #1a1a21; --fg: #ececf1; --muted: #9a9aab; --line: #2c2c36; --field: #22222a; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; display: flex; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
 aside { position: sticky; top: 0; height: 100vh; width: 220px; padding: 20px 14px; border-right: 1px solid var(--line); background: var(--card); flex-shrink: 0; }
 .brand { font-weight: 800; display: flex; gap: 8px; align-items: center; margin-bottom: 20px; }

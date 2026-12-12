@@ -76,9 +76,19 @@ async function main() {
 
   // Firefox MV3 may not grant host permissions at install time
   const perm = { origins: ['<all_urls>'] };
-  if (!(await browser.permissions.contains(perm))) {
+  const hasHost = await browser.permissions.contains(perm).catch(() => false);
+  if (!hasHost) {
     $('perm').hidden = false;
-    $('grant').onclick = () => browser.permissions.request(perm).then((ok) => ok && ($('perm').hidden = true));
+    $('grant').onclick = () =>
+      browser.permissions
+        .request(perm)
+        .then((ok) => {
+          if (ok) $('perm').hidden = true;
+          else $('status').textContent = 'Host access was not granted. You can also enable it in the extension Permissions settings.';
+        })
+        .catch((e) => {
+          $('status').textContent = `Could not request host access: ${e instanceof Error ? e.message : String(e)}`;
+        });
   }
 
   // Firefox built-in ML (browser.trial.ml) requires optional trialML permission

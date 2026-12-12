@@ -6,7 +6,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/copy-ort.mjs && wxt prepare",
+    "postinstall": "node scripts/copy-ort.mjs && node scripts/download-models.mjs && node scripts/setup-tesseract.mjs && wxt prepare",
+    "download-models": "node scripts/download-models.mjs",
+    "setup-tesseract": "node scripts/setup-tesseract.mjs",
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
     "build": "wxt build",
@@ -17,7 +19,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "onnxruntime-web": "^1.31.1"
+    "onnxruntime-web": "^1.31.1",
+    "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
