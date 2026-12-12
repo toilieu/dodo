@@ -57,6 +57,7 @@ jobs:
             .output/*-firefox.zip
             .output/*-sources.zip
             .output/SHA256SUMS.txt
+          include-hidden-files: true
           if-no-files-found: error
 
       - name: Create GitHub Release

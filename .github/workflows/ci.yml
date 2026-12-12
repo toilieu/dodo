@@ -44,4 +44,5 @@ jobs:
             .output/*-firefox.zip
             .output/*-sources.zip
           retention-days: 14
+          include-hidden-files: true
           if-no-files-found: error
