@@ -5,6 +5,16 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      browser:
+        description: 'Target browser to build'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - chrome
+          - firefox
 
 permissions:
   contents: write
@@ -21,43 +31,92 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Sync version with git tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Determine target browsers & sync version
+        id: meta
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$TAG_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            npm version --no-git-tag-version --allow-same-version "$TAG_VERSION"
+          TAG="${GITHUB_REF_NAME}"
+          BUILD_CHROME=true
+          BUILD_FIREFOX=true
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TARGET="${{ inputs.browser }}"
+            [[ "$TARGET" == "firefox" ]] && BUILD_CHROME=false
+            [[ "$TARGET" == "chrome" ]] && BUILD_FIREFOX=false
+          elif [[ "$TAG" == *-chrome ]]; then
+            BUILD_FIREFOX=false
+          elif [[ "$TAG" == *-firefox ]]; then
+            BUILD_CHROME=false
           fi
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            BASE_VER="${TAG#v}"
+            BASE_VER="${BASE_VER%%-*}"
+            if [[ "$BASE_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              npm version --no-git-tag-version --allow-same-version "$BASE_VER"
+            fi
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "build_chrome=${BUILD_CHROME}" >> "$GITHUB_OUTPUT"
+          echo "build_firefox=${BUILD_FIREFOX}" >> "$GITHUB_OUTPUT"
 
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build & zip Chrome extension
+      - name: Build & package Chrome extension
+        if: steps.meta.outputs.build_chrome == 'true'
         run: npm run zip
 
-      - name: Build & zip Firefox extension
+      - name: Build & package Firefox extension
+        if: steps.meta.outputs.build_firefox == 'true'
         run: npm run zip:firefox
 
-      - name: Generate SHA-256 checksums
+      - name: Tag output filenames per browser & generate SHA-256 checksums
         working-directory: .output
-        run: sha256sum *.zip > SHA256SUMS.txt
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p release
+          if ls *-chrome.zip 1>/dev/null 2>&1; then
+            cp *-chrome.zip "release/manga-translator-${TAG}-chrome.zip"
+          fi
+          if ls *-firefox.zip 1>/dev/null 2>&1; then
+            cp *-firefox.zip "release/manga-translator-${TAG}-firefox.zip"
+          fi
+          if ls *-sources.zip 1>/dev/null 2>&1; then
+            cp *-sources.zip "release/manga-translator-${TAG}-firefox-sources.zip"
+          fi
+          cd release
+          sha256sum *.zip > SHA256SUMS.txt
+          ls -lh
 
-      - name: Upload workflow artifacts
+      - name: Upload Chrome artifact
+        if: steps.meta.outputs.build_chrome == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ github.ref_name }}
-          path: |
-            .output/*-chrome.zip
-            .output/*-firefox.zip
-            .output/*-sources.zip
-            .output/SHA256SUMS.txt
-          include-hidden-files: true
+          name: manga-translator-${{ steps.meta.outputs.tag }}-chrome
+          path: .output/release/*-chrome.zip
+          if-no-files-found: error
+
+      - name: Upload Firefox artifact
+        if: steps.meta.outputs.build_firefox == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: manga-translator-${{ steps.meta.outputs.tag }}-firefox
+          path: .output/release/*-firefox.zip
+          if-no-files-found: error
+
+      - name: Upload Firefox sources artifact
+        if: steps.meta.outputs.build_firefox == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: manga-translator-${{ steps.meta.outputs.tag }}-firefox-sources
+          path: .output/release/*-firefox-sources.zip
           if-no-files-found: error
 
       - name: Create GitHub Release
@@ -65,9 +124,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-') && !endsWith(github.ref_name, '-chrome') && !endsWith(github.ref_name, '-firefox') }}
           files: |
-            .output/*-chrome.zip
-            .output/*-firefox.zip
-            .output/*-sources.zip
-            .output/SHA256SUMS.txt
+            .output/release/*.zip
+            .output/release/SHA256SUMS.txt
