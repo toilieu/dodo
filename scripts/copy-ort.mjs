@@ -1,18 +1,18 @@
 // Copies ONNX Runtime Web WASM assets into public/ort/ so they are bundled
 // inside the extension (MV3 forbids loading remote code/WASM).
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const outDir = join(process.cwd(), 'public', 'ort');
+rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
+// onnxruntime-web/webgpu (v1.31+) dynamically imports the asyncify WASM build
 const files = [
-  'ort-wasm-simd-threaded.wasm',
-  'ort-wasm-simd-threaded.mjs',
-  'ort-wasm-simd-threaded.jsep.wasm',
-  'ort-wasm-simd-threaded.jsep.mjs',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+  'ort-wasm-simd-threaded.asyncify.mjs',
 ];
 
 for (const f of files) {

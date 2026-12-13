@@ -35,7 +35,9 @@ let webgpuSupported: boolean | null = null;
 
 function initOrt() {
   if (ortReady) return;
-  const base = browser.runtime.getURL('/ort/ort-wasm-simd-threaded.wasm').replace(/ort-wasm-simd-threaded\.wasm$/, '');
+  const base = browser.runtime
+    .getURL('/ort/ort-wasm-simd-threaded.asyncify.mjs' as any)
+    .replace(/ort-wasm-simd-threaded\.asyncify\.mjs$/, '');
   ort.env.wasm.wasmPaths = base;
   // Extension pages are not cross-origin isolated (no SharedArrayBuffer), so use single-threaded SIMD.
   ort.env.wasm.numThreads = 1;

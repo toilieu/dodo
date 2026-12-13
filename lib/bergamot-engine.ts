@@ -28,10 +28,10 @@ const MODEL_CONFIG = [
   'beam-size: 1',
   'normalize: 1.0',
   'word-penalty: 0',
-  'max-length-break: 128',
+  'max-length-break: 256',
   'mini-batch-words: 1024',
   'workspace: 128',
-  'max-length-factor: 2.0',
+  'max-length-factor: 3.0',
   'skip-cost: true',
   'cpu-threads: 0',
   'quiet: true',
@@ -148,7 +148,7 @@ async function translatePair(texts: string[], from: string, to: string): Promise
       const out: string[] = [];
       const n = res.size();
       for (let i = 0; i < n; i++) {
-        out.push(String(res.get(i).getTranslatedText() ?? '').trim());
+        out.push(String(res.get(i).getTranslatedText() ?? '').replace(/\uFFFD/g, '').trim());
       }
       return out;
     } finally {

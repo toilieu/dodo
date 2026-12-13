@@ -69,8 +69,13 @@ export function groupOcr(
     const overlapX = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
     const overlapY = Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
     const minW = Math.max(1, Math.min(a.x1 - a.x0, b.x1 - b.x0));
-    const minH = Math.max(1, Math.min(a.y1 - a.y0, b.y1 - b.y0));
-    const cs = Math.max(a.charSize, b.charSize);
+    const hA = a.y1 - a.y0;
+    const hB = b.y1 - b.y0;
+    const minH = Math.max(1, Math.min(hA, hB));
+    const maxH = Math.max(hA, hB);
+    const minCs = Math.max(1, Math.min(a.charSize, b.charSize));
+    const maxCs = Math.max(a.charSize, b.charSize);
+    const cs = maxCs;
 
     const isCjkPair =
       opts.lang === 'ja' ||
@@ -86,11 +91,28 @@ export function groupOcr(
     }
 
     // Horizontal (Latin/English) text:
-    // 1. Lines stacked vertically inside the same bubble MUST overlap horizontally
-    //    (prevents merging two side-by-side speech bubbles and interleaving their lines).
-    if (overlapX >= minW * 0.2 && gapY <= Math.max(baseGap, cs * 1.35)) return true;
-    // 2. Words on the same horizontal row (same baseline) within word-spacing distance.
-    if (overlapY >= minH * 0.5 && gapX <= Math.min(baseGap, cs * 0.9)) return true;
+    // Reject merging wildly different font sizes (e.g. giant SFX next to normal speech bubble).
+    if (maxCs > minCs * 1.8) return false;
+
+    // 1. Words on the same single horizontal line (same baseline, single-row boxes only).
+    //    Restricting to single-row boxes (maxH <= minCs * 1.6) prevents merging two
+    //    adjacent multi-line speech bubbles (e.g. side-by-side double/peanut bubbles).
+    if (
+      maxH <= minCs * 1.6 &&
+      maxH <= minH * 1.5 &&
+      overlapY >= minH * 0.6 &&
+      gapX <= Math.min(baseGap * 0.65, minCs * 0.55)
+    ) {
+      return true;
+    }
+
+    // 2. Lines stacked vertically inside the same bubble:
+    //    MUST overlap horizontally (prevents merging side-by-side speech bubbles),
+    //    and vertical gap is scaled by minCs so large boxes don't reach across panels.
+    if (overlapX >= minW * 0.25 && gapY <= Math.max(baseGap * 0.85, minCs * 1.35)) {
+      return true;
+    }
+
     return false;
   };
 

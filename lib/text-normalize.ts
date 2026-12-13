@@ -121,6 +121,31 @@ const KEEP_HYPHEN_SUFFIX_EN = new Set([
   'neechan',
 ]);
 
+const HONORIFIC_SUFFIX_RE = new RegExp(
+  `\\b([a-z]{2,})-(${[...KEEP_HYPHEN_SUFFIX_EN].join('|')})\\b`,
+  'g',
+);
+
+/**
+ * Convert predominantly ALL-CAPS English manga dialogue to natural sentence case.
+ * Leaves normal mixed-case text untouched.
+ */
+export function normalizeAllCapsEn(text: string): string {
+  const letters = text.match(/[a-zA-Z]/g);
+  if (!letters || letters.length < 4) return text;
+  const upper = letters.filter((ch) => ch >= 'A' && ch <= 'Z').length;
+  if (upper / letters.length < 0.85) return text;
+
+  let s = text.toLowerCase();
+  // Capitalize first letter of string and after sentence-ending punctuation
+  s = s.replace(/(^|[.!?…~]\s+)(["'([「『]*)([a-z])/g, (_m, sep, quote, ch) => `${sep}${quote}${ch.toUpperCase()}`);
+  // Capitalize pronoun "I" and its contractions ("I'm", "I've", "I'll", "I'd")
+  s = s.replace(/\bi(?=(?:'(?:m|ve|ll|d))?\b)/g, 'I');
+  // Capitalize names before Japanese honorifics ("kasumi-chan" -> "Kasumi-chan")
+  s = s.replace(HONORIFIC_SUFFIX_RE, (_m, name: string, suf: string) => `${name[0].toUpperCase()}${name.slice(1)}-${suf}`);
+  return s;
+}
+
 function resolveLang(text: string, lang: SourceLang): 'ja' | 'en' {
   if (lang === 'ja' || lang === 'en') return lang;
   return CJK_RE.test(text) ? 'ja' : 'en';
@@ -193,6 +218,10 @@ export function normalizeOcrText(raw: string, lang: SourceLang = 'auto'): string
     t = t
       .replace(/\s+([!?.,;:])/g, '$1')
       .replace(/([a-zA-Z])\s+'\s*([a-zA-Z]{1,2})\b/g, "$1'$2");
+
+    // Convert ALL-CAPS manga lettering to sentence case so NMT (e.g. Bergamot)
+    // doesn't fragment subwords, truncate mid-UTF8, or degrade translation quality.
+    t = normalizeAllCapsEn(t);
   } else {
     // Japanese: remove stray spaces between CJK characters
     t = t.replace(/(?<=[\u3040-\u30ff\u3400-\u9fff])\s+(?=[\u3040-\u30ff\u3400-\u9fff])/g, '');
