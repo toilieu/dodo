@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser';
 import { chat } from './openai';
 import { parseLooseJson } from './json';
 import { LANG_NAMES } from './settings';
-import type { Endpoint, Settings } from './types';
+import type { Endpoint, LocalTranslator, Settings, WllamaTranslateRequest } from './types';
 
 export function detectLang(text: string): 'ja' | 'en' {
   return /[\u3040-\u30ff\u3400-\u9fff\uff66-\uff9f]/.test(text) ? 'ja' : 'en';
@@ -16,6 +16,10 @@ export interface TranslateCtx {
   builtin?: (texts: string[], from: string, to: string) => Promise<string[]>;
   /** Offline Mozilla Bergamot WASM translator (offscreen on Chrome, in-process on Firefox) */
   bergamot?: (texts: string[], from: string, to: string) => Promise<string[]>;
+  /** Local WebGPU GGUF translator via @wllama/wllama */
+  wllama?: (req: WllamaTranslateRequest) => Promise<string[]>;
+  /** Override translator (used when local.profile === 'webgpu') */
+  translatorOverride?: LocalTranslator;
 }
 
 // ---------------------------------------------------------------- engines
@@ -111,20 +115,6 @@ async function firefoxMl(texts: string[], from: string, to: string, s: Settings)
   throw new Error(`Firefox built-in ML does not have a model configured for ${key}`);
 }
 
-async function libre(texts: string[], from: string, to: string, s: Settings): Promise<string[]> {
-  const base = s.local.libreUrl.replace(/\/+$/, '');
-  const res = await fetch(`${base}/translate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ q: texts, source: from, target: to, format: 'text', api_key: s.local.libreApiKey || undefined }),
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!res.ok) throw new Error(`LibreTranslate HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const data = await res.json();
-  const t = data.translatedText;
-  return Array.isArray(t) ? t : [t];
-}
-
 function numbered(texts: string[]) {
   return texts.map((t, i) => `${i + 1}. ${t}`).join('\n');
 }
@@ -151,18 +141,6 @@ async function llmTranslate(ep: Endpoint, texts: string[], to: string, ctx: stri
   return arr;
 }
 
-/** Use a small LLM to polish machine translation with page context. Falls back to MT on any error. */
-async function llmRefine(ep: Endpoint, src: string[], mt: string[], to: string, ctx: string): Promise<string[]> {
-  const viRule = to === 'vi' ? VI_PRONOUN_RULE : '';
-  const sys = `You are a manga translation editor. You get OCR'd source lines (may contain OCR errors) and a rough machine translation into ${LANG_NAMES[to]}. Fix mistranslations using the context of the whole page, make the dialogue natural and concise, keep names consistent.${viRule} Respond ONLY with JSON: {"translations": ["...", ...]} with exactly one entry per line, same order.`;
-  const lines = src.map((s, i) => `${i + 1}. SRC: ${s}\n   MT: ${mt[i]}`).join('\n');
-  const out = await chat(ep, [
-    { role: 'system', content: sys },
-    { role: 'user', content: `${ctx ? ctx + '\n\n' : ''}${lines}` },
-  ], { json: true });
-  return pickArray(parseLooseJson(out), src.length) ?? mt;
-}
-
 // ---------------------------------------------------------------- public
 
 /** Translate a batch of texts using the configured local translator. */
@@ -181,22 +159,34 @@ export async function translateLocal(texts: string[], ctx: TranslateCtx): Promis
     else byLang.set(l, [...(byLang.get(l) ?? []), i]);
   });
 
+  const activeTranslator = ctx.translatorOverride ?? s.local.translator;
   for (const [from, idx] of byLang) {
     const rawBatch = idx.map((i) => texts[i]);
-    const batch = from === 'en' && s.local.translator !== 'llm' && s.local.translator !== 'none'
-      ? rawBatch.map(normalizeEnglishCasing)
-      : rawBatch;
+    const batch =
+      from === 'en' && activeTranslator !== 'llm' && activeTranslator !== 'wllama' && activeTranslator !== 'none'
+        ? rawBatch.map(normalizeEnglishCasing)
+        : rawBatch;
     let res: string[];
-    switch (s.local.translator) {
+    switch (activeTranslator) {
       case 'bergamot':
         if (!ctx.bergamot) throw new Error('Offline Bergamot translator is not available here');
         res = await ctx.bergamot(batch, from, to);
         break;
+      case 'wllama':
+        if (!ctx.wllama) throw new Error('Local WebGPU (wllama) translator is not available here');
+        res = await ctx.wllama({
+          texts: batch,
+          from,
+          to,
+          preset: s.local.webgpu.llmPreset,
+          customGgufUrl: s.local.webgpu.customGgufUrl,
+          contextText: ctx.contextText,
+          nGpuLayers: s.local.webgpu.nGpuLayers,
+          idleUnloadMinutes: s.local.webgpu.idleUnloadMinutes,
+        });
+        break;
       case 'firefox-ml':
         res = await firefoxMl(batch, from, to, s);
-        break;
-      case 'libretranslate':
-        res = await libre(batch, from, to, s);
         break;
       case 'chrome-builtin':
         if (!ctx.builtin) throw new Error('Chrome built-in translator is not available here');
@@ -212,13 +202,5 @@ export async function translateLocal(texts: string[], ctx: TranslateCtx): Promis
     idx.forEach((i, k) => (out[i] = res[k] ?? ''));
   }
 
-  if (s.local.llmRefine && s.local.translator !== 'llm' && s.local.translator !== 'none') {
-    try {
-      const refined = await llmRefine(s.local.llm, texts, out, to, ctx.contextText);
-      refined.forEach((r, i) => (out[i] = r));
-    } catch (e: any) {
-      warnings.push('LLM refine failed: ' + (e?.message ?? e));
-    }
-  }
   return { out, warnings };
 }

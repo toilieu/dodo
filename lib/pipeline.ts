@@ -14,9 +14,20 @@ import {
   shouldSkipStandalone,
 } from './text-normalize';
 import { translateLocal, type TranslateCtx } from './translate';
-import { runVlm } from './vlm';
-import type { OcrRequest, OcrResponse, PageResult, Region, Settings, ImageSource, Box } from './types';
-import type { OcrResp, TranslateResp } from './messages';
+import type {
+  Box,
+  GpuInfo,
+  ImageSource,
+  LocalTranslator,
+  OcrEngine,
+  OcrRequest,
+  OcrResponse,
+  PageResult,
+  Region,
+  Settings,
+  WllamaTranslateRequest,
+} from './types';
+import type { GpuInfoResp, OcrResp, Resp, TranslateResp } from './messages';
 
 export class PipelineError extends Error {
   constructor(message: string, public code: string) {
@@ -45,8 +56,13 @@ async function ensureOffscreen() {
   await creatingOffscreen;
 }
 
-async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false): Promise<Region[]> {
-  const engine = detectOnly ? 'paddle' : s.local.ocrEngine;
+async function detectRegions(
+  bmp: ImageBitmap,
+  s: Settings,
+  detectOnly = false,
+  engineOverride?: OcrEngine,
+): Promise<Region[]> {
+  const engine: OcrEngine = detectOnly ? 'paddle' : (engineOverride ?? s.local.ocrEngine);
   const params: Omit<OcrRequest, 'dataUrl'> = {
     lang: s.sourceLang,
     engine,
@@ -57,12 +73,17 @@ async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false):
     unclipRatio: s.local.unclipRatio,
     modelBaseUrl: s.local.modelBaseUrl,
     detectOnly,
+    webgpuDetector: s.local.webgpu.detectorModel,
+    idleUnloadMinutes: s.local.webgpu.idleUnloadMinutes,
   };
   let res: OcrResponse;
   if (import.meta.env.BROWSER === 'firefox') {
     if (engine === 'tesseract') {
       const { runTesseractBitmap } = await import('./tesseract-engine');
       res = await runTesseractBitmap(bmp, params);
+    } else if (engine === 'manga-ocr') {
+      const { runMangaOcrBitmap } = await import('./manga-ocr-engine');
+      res = await runMangaOcrBitmap(bmp, params);
     } else {
       const { runOcrBitmap } = await import('./ocr-engine');
       res = await runOcrBitmap(bmp, params);
@@ -78,6 +99,17 @@ async function detectRegions(bmp: ImageBitmap, s: Settings, detectOnly = false):
     if (!r) throw new Error('No response from OCR document');
     if (!r.ok) throw new Error('OCR failed: ' + r.error);
     res = r.data;
+  }
+  if (engine === 'manga-ocr') {
+    // Bubble detector already returns bubble-level regions in manga reading order.
+    const W = Math.max(1, res.width);
+    const H = Math.max(1, res.height);
+    return res.blocks.map((b) => ({
+      box: [b.x0 / W, b.y0 / H, (b.x1 - b.x0) / W, (b.y1 - b.y0) / H] as Box,
+      original: b.text,
+      translated: '',
+      confidence: b.confidence,
+    }));
   }
   return groupOcr(res.blocks, res.width, res.height, {
     minConfidence: s.local.minConfidence,
@@ -103,6 +135,85 @@ async function runBergamotHosted(texts: string[], from: string, to: string): Pro
   if (!r) throw new Error('No response from offscreen Bergamot translator');
   if (!r.ok) throw new Error('Bergamot failed: ' + r.error);
   return r.data;
+}
+
+async function runWllamaHosted(req: WllamaTranslateRequest): Promise<string[]> {
+  if (import.meta.env.BROWSER === 'firefox') {
+    const { runWllamaTranslate } = await import('./wllama-engine');
+    return runWllamaTranslate(req);
+  }
+  await ensureOffscreen();
+  const r = (await browser.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'wllama-translate',
+    req,
+  })) as TranslateResp;
+  if (!r) throw new Error('No response from offscreen wllama translator');
+  if (!r.ok) throw new Error('wllama failed: ' + r.error);
+  return r.data;
+}
+
+export async function queryGpuInfo(): Promise<GpuInfo> {
+  if (import.meta.env.BROWSER === 'firefox') {
+    const { getWebGpuInfo } = await import('./manga-ocr-engine');
+    return getWebGpuInfo();
+  }
+  await ensureOffscreen();
+  const r = (await browser.runtime.sendMessage({ target: 'offscreen', type: 'gpu-info' })) as GpuInfoResp;
+  if (!r?.ok) return { available: false, shaderF16: false };
+  return r.data;
+}
+
+export async function downloadAllGpuModels(s: Settings): Promise<void> {
+  const { detectorModel, llmPreset, customGgufUrl, nGpuLayers } = s.local.webgpu;
+  if (import.meta.env.BROWSER === 'firefox') {
+    const [{ preloadMangaOcrModels }, { preloadWllamaModel }] = await Promise.all([
+      import('./manga-ocr-engine'),
+      import('./wllama-engine'),
+    ]);
+    await preloadMangaOcrModels(detectorModel);
+    await preloadWllamaModel(llmPreset, customGgufUrl, nGpuLayers);
+    return;
+  }
+  await ensureOffscreen();
+  const r = (await browser.runtime.sendMessage({
+    target: 'offscreen',
+    type: 'download-gpu-models',
+    detectorModel,
+    preset: llmPreset,
+    customGgufUrl,
+    nGpuLayers,
+  })) as Resp<null>;
+  if (!r) throw new Error('No response from offscreen model downloader');
+  if (!r.ok) throw new Error(r.error);
+}
+
+export async function clearAllGpuCaches(): Promise<void> {
+  if (import.meta.env.BROWSER === 'firefox') {
+    const [{ releaseMangaOcrSessions }, { clearModelCache }, { clearWllamaCache }] = await Promise.all([
+      import('./manga-ocr-engine'),
+      import('./model-cache'),
+      import('./wllama-engine'),
+    ]);
+    await Promise.all([releaseMangaOcrSessions(), clearModelCache(), clearWllamaCache()]);
+    return;
+  }
+  await ensureOffscreen();
+  const r = (await browser.runtime.sendMessage({ target: 'offscreen', type: 'clear-gpu-cache' })) as Resp<null>;
+  if (r && !r.ok) throw new Error(r.error);
+}
+
+export async function unloadAllGpuModels(): Promise<void> {
+  if (import.meta.env.BROWSER === 'firefox') {
+    const [{ releaseMangaOcrSessions }, { unloadWllama }] = await Promise.all([
+      import('./manga-ocr-engine'),
+      import('./wllama-engine'),
+    ]);
+    await Promise.all([releaseMangaOcrSessions(), unloadWllama()]);
+    return;
+  }
+  await ensureOffscreen();
+  await browser.runtime.sendMessage({ target: 'offscreen', type: 'unload-gpu-models' }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ image acquisition
@@ -186,9 +297,8 @@ export function clearHistory(tabId: number) {
   history.delete(tabId);
 }
 
-function buildContext(s: Settings, host: string, tabId: number, includeExtra: boolean): string {
+function buildContext(s: Settings, host: string, tabId: number): string {
   const parts: string[] = [];
-  if (includeExtra && s.vlm.extraContext.trim()) parts.push('Notes: ' + s.vlm.extraContext.trim());
   const site = s.siteContext[host]?.trim();
   if (site) parts.push('Series context: ' + site);
   const g = glossaryPrompt(activeEntries(s.dictionary, 'term', host));
@@ -197,21 +307,6 @@ function buildContext(s: Settings, host: string, tabId: number, includeExtra: bo
   if (s.historyPages > 0 && prev.length)
     parts.push('Previous pages (already translated, for continuity):\n' + prev.map((p, i) => `[${i + 1}] ${p}`).join('\n'));
   return parts.join('\n\n');
-}
-
-// ------------------------------------------------------------------ concurrency
-
-let active = 0;
-const waiters: Array<() => void> = [];
-async function withSlot<T>(limit: number, fn: () => Promise<T>): Promise<T> {
-  while (active >= Math.max(1, limit)) await new Promise<void>((r) => waiters.push(r));
-  active++;
-  try {
-    return await fn();
-  } finally {
-    active--;
-    waiters.shift()?.();
-  }
 }
 
 // ------------------------------------------------------------------ main
@@ -230,66 +325,67 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
   const ocrFix = activeEntries(s.dictionary, 'ocr', o.host);
   const terms = activeEntries(s.dictionary, 'term', o.host);
   const outFix = activeEntries(s.dictionary, 'output', o.host);
-  let regions: Region[];
-
-  if (s.mode === 'local') {
-    const tOcr = Date.now();
-    console.debug(`[MT] local start (ocr: ${s.local.ocrEngine}, lang: ${s.sourceLang}->${s.targetLang}, translator: ${s.local.translator})`);
-    regions = await detectRegions(bmp, s);
-    const ocrMs = Date.now() - tOcr;
-    const rawCount = regions.length;
-    regions.forEach((r) => {
-      r.original = normalizeOcrText(r.original, s.sourceLang);
-      r.original = applyReplace(r.original, ocrFix);
-    });
-    regions = regions.filter((r) => {
-      const orig = r.original.trim();
-      return Boolean(orig) && !isGarbageOcr(orig, s.sourceLang) && !shouldSkipStandalone(orig, s.sourceLang);
-    });
-    console.debug(`[MT] OCR done in ${ocrMs}ms (${rawCount} raw -> ${regions.length} kept regions)`);
-    const allTerms = [...terms, ...builtinTransliterationTerms(s.sourceLang)];
-    const prot = regions.map((r) => protectTerms(r.original, allTerms));
-    const need = prot.map((p, i) => (p.exact === undefined ? i : -1)).filter((i) => i >= 0);
-    const ctx: TranslateCtx = {
-      settings: s,
-      contextText: buildContext(s, o.host, o.tabId, false),
-      builtin: o.builtin,
-      bergamot: runBergamotHosted,
-    };
-    // LLM-based translators get raw text + glossary in the prompt; MT engines get placeholders
-    const llmish = s.local.translator === 'llm';
-    const inputs = need.map((i) => (llmish ? regions[i].original : prot[i].text));
-    const tTr = Date.now();
-    const { out, warnings: w } = await translateLocal(inputs, ctx);
-    const trMs = Date.now() - tTr;
-    console.debug(`[MT] local done in ${Date.now() - t0}ms (ocr: ${ocrMs}ms, translate: ${trMs}ms, regions: ${regions.length})`);
-    warnings.push(...w);
-    need.forEach((i, k) => (regions[i].translated = llmish ? out[k] : prot[i].restore(out[k] ?? '')));
-    prot.forEach((p, i) => {
-      if (p.exact !== undefined) regions[i].translated = p.exact;
-    });
-  } else {
-    let hints: Region[] | undefined;
-    if (s.vlm.boxSource === 'paddle') {
-      hints = await detectRegions(bmp, s, true);
-      if (!hints.length) return { regions: [], mode: s.mode, elapsedMs: Date.now() - t0, warnings: ['No text detected by PaddleOCR'] };
+  const tOcr = Date.now();
+  let useWebGpuProfile = s.local.profile === 'webgpu';
+  if (useWebGpuProfile) {
+    const gpu = await queryGpuInfo();
+    if (!gpu.available) {
+      useWebGpuProfile = false;
+      warnings.push('WebGPU is not available on this browser/device; falling back to CPU profile.');
     }
-    const img = await renderScaled(bmp, { maxDim: s.vlm.maxImageDim, type: 'image/jpeg', quality: 0.9 });
-    regions = await withSlot(s.vlm.concurrency, () =>
-      runVlm(s, {
-        dataUrl: img.dataUrl,
-        width: img.width,
-        height: img.height,
-        contextText: buildContext(s, o.host, o.tabId, true),
-        hints,
-      }),
-    );
-    regions = regions.filter((r) => {
-      const orig = normalizeOcrText(r.original ?? '', s.sourceLang);
-      if (!orig) return true;
-      return !isGarbageOcr(orig, s.sourceLang) && !shouldSkipStandalone(orig, s.sourceLang);
-    });
   }
+
+  const effectiveProfile = useWebGpuProfile ? 'webgpu' : 'cpu';
+  const effectiveOcr: OcrEngine = useWebGpuProfile
+    ? s.sourceLang === 'en'
+      ? 'paddle'
+      : 'manga-ocr'
+    : s.local.ocrEngine;
+  const effectiveTranslator: LocalTranslator = useWebGpuProfile
+    ? s.local.webgpu.llmPreset === 'bergamot'
+      ? 'bergamot'
+      : 'wllama'
+    : s.local.translator;
+
+  console.debug(
+    `[MT] start (profile: ${effectiveProfile}, ocr: ${effectiveOcr}, lang: ${s.sourceLang}->${s.targetLang}, translator: ${effectiveTranslator})`,
+  );
+  let regions: Region[] = await detectRegions(bmp, s, false, effectiveOcr);
+  const ocrMs = Date.now() - tOcr;
+  const rawCount = regions.length;
+  regions.forEach((r) => {
+    r.original = normalizeOcrText(r.original, s.sourceLang);
+    r.original = applyReplace(r.original, ocrFix);
+  });
+  regions = regions.filter((r) => {
+    const orig = r.original.trim();
+    return Boolean(orig) && !isGarbageOcr(orig, s.sourceLang) && !shouldSkipStandalone(orig, s.sourceLang);
+  });
+  console.debug(`[MT] OCR done in ${ocrMs}ms (${rawCount} raw -> ${regions.length} kept regions)`);
+  const allTerms = [...terms, ...builtinTransliterationTerms(s.sourceLang)];
+  const prot = regions.map((r) => protectTerms(r.original, allTerms));
+  const need = prot.map((p, i) => (p.exact === undefined ? i : -1)).filter((i) => i >= 0);
+  const ctx: TranslateCtx = {
+    settings: s,
+    contextText: buildContext(s, o.host, o.tabId),
+    builtin: o.builtin,
+    bergamot: runBergamotHosted,
+    wllama: runWllamaHosted,
+    translatorOverride: effectiveTranslator,
+  };
+  const llmish =
+    effectiveTranslator === 'llm' ||
+    (effectiveTranslator === 'wllama' && s.local.webgpu.llmPreset !== 'hy-mt3-1.8b');
+  const inputs = need.map((i) => (llmish ? regions[i].original : prot[i].text));
+  const tTr = Date.now();
+  const { out, warnings: w } = await translateLocal(inputs, ctx);
+  const trMs = Date.now() - tTr;
+  console.debug(`[MT] done in ${Date.now() - t0}ms (ocr: ${ocrMs}ms, translate: ${trMs}ms, regions: ${regions.length})`);
+  warnings.push(...w);
+  need.forEach((i, k) => (regions[i].translated = llmish ? out[k] : prot[i].restore(out[k] ?? '')));
+  prot.forEach((p, i) => {
+    if (p.exact !== undefined) regions[i].translated = p.exact;
+  });
 
   regions.forEach((r) => {
     let tr = applyReplace(r.translated ?? '', outFix).trim();
@@ -298,5 +394,5 @@ export async function processBitmap(bmp: ImageBitmap, o: ProcessOpts): Promise<P
     r.box = padBox(r.box as Box, bmp.width, bmp.height);
   });
   regions = regions.filter((r) => r.translated);
-  return { regions, mode: s.mode, elapsedMs: Date.now() - t0, warnings };
+  return { regions, profile: effectiveProfile, elapsedMs: Date.now() - t0, warnings };
 }

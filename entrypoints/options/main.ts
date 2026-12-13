@@ -1,15 +1,17 @@
 import { browser } from 'wxt/browser';
-import { DEFAULT_SETTINGS, DEFAULT_VLM_PROMPT, ENDPOINT_PRESETS, getSettings, mergeDeep, saveSettings } from '@/lib/settings';
+import { DEFAULT_SETTINGS, ENDPOINT_PRESETS, getSettings, mergeDeep, saveSettings } from '@/lib/settings';
 import { newEntry } from '@/lib/dictionary';
-import { clearModelCache } from '@/lib/model-cache';
+import { getStorageUsageBytes } from '@/lib/model-cache';
+import { preloadMangaOcrModels } from '@/lib/manga-ocr-engine';
 import { chat, listModels } from '@/lib/openai';
+import { preloadWllamaModel } from '@/lib/wllama-engine';
+import type { GpuInfoResp, ModelDownloadProgress, Resp } from '@/lib/messages';
 import type { DictEntry, Endpoint, Settings } from '@/lib/types';
 
 let s: Settings;
 const $ = <T extends HTMLElement>(sel: string, el: ParentNode = document) => el.querySelector(sel) as T;
 const $$ = <T extends HTMLElement>(sel: string, el: ParentNode = document) => [...el.querySelectorAll(sel)] as T[];
 
-// ---------------------------------------------------------------- path helpers
 function getPath(obj: any, path: string) {
   return path.split('.').reduce((o, k) => o?.[k], obj);
 }
@@ -40,18 +42,29 @@ function writeInput(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaEleme
   else el.value = v ?? '';
 }
 
+function syncVisibility() {
+  $('#customGgufRow').hidden = s.local.webgpu.llmPreset !== 'custom';
+  $('#llmSection').hidden = s.local.translator !== 'llm';
+  // Mirror the selected <option>'s tooltip onto its parent <select> so hovering shows meta info
+  for (const sel of $$<HTMLSelectElement>('select[data-path]')) {
+    const opt = sel.selectedOptions[0];
+    sel.title = opt?.title ?? '';
+  }
+}
+
 function bindAll() {
   for (const el of $$<HTMLInputElement>('[data-path]')) {
     const path = el.dataset.path!;
     writeInput(el, getPath(s, path));
     el.oninput = el.onchange = () => {
       setPath(s, path, readInput(el));
+      syncVisibility();
       save();
     };
   }
+  syncVisibility();
 }
 
-// ---------------------------------------------------------------- endpoints
 function buildEndpoints() {
   for (const box of $$<HTMLElement>('.endpoint')) {
     const path = box.dataset.ep!;
@@ -103,7 +116,6 @@ function buildEndpoints() {
   }
 }
 
-// ---------------------------------------------------------------- dictionary
 function renderDict() {
   const body = $('#dictBody');
   const f = ($('#dictFilter') as HTMLInputElement).value.toLowerCase();
@@ -138,7 +150,6 @@ function renderDict() {
 }
 
 function parseCsv(text: string): DictEntry[] {
-  // from,to[,scope[,site]] per line (tab or comma separated)
   return text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -146,7 +157,12 @@ function parseCsv(text: string): DictEntry[] {
     .map((l) => l.split(l.includes('\t') ? '\t' : ','))
     .filter((c) => c.length >= 2)
     .map(([from, to, scope, site]) =>
-      newEntry({ from: from.trim(), to: to.trim(), scope: (['ocr', 'term', 'output'].includes(scope?.trim()) ? scope.trim() : 'term') as any, site: site?.trim() ?? '' }),
+      newEntry({
+        from: from.trim(),
+        to: to.trim(),
+        scope: (['ocr', 'term', 'output'].includes(scope?.trim()) ? scope.trim() : 'term') as any,
+        site: site?.trim() ?? '',
+      }),
     );
 }
 
@@ -170,35 +186,12 @@ function pickFile(): Promise<{ name: string; text: string }> {
   });
 }
 
-// ---------------------------------------------------------------- tests
-async function testLibre(btn: HTMLButtonElement) {
-  const old = btn.textContent;
-  btn.textContent = 'Testing…';
-  try {
-    const base = s.local.libreUrl.replace(/\/+$/, '');
-    const r = await fetch(`${base}/languages`);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const langs = (await r.json()).map((l: any) => l.code);
-    btn.textContent = `✓ ${langs.join(', ')}`;
-  } catch (e: any) {
-    btn.textContent = `✗ ${e?.message ?? e}`;
-  }
-  setTimeout(() => (btn.textContent = old), 5000);
-}
-
-// ---------------------------------------------------------------- init
 async function main() {
   s = await getSettings();
   buildEndpoints();
   bindAll();
   renderDict();
 
-  $('#resetPrompt').onclick = () => {
-    s.vlm.systemPrompt = DEFAULT_VLM_PROMPT;
-    bindAll();
-    save();
-  };
-  $<HTMLButtonElement>('[data-test=libre]').onclick = (e) => testLibre(e.currentTarget as HTMLButtonElement);
   if (import.meta.env.BROWSER === 'firefox') {
     const mlBtn = $<HTMLButtonElement>('#grantMl');
     const mlPerm = { permissions: ['trialML'] as any };
@@ -217,13 +210,111 @@ async function main() {
       }
     };
   }
-  $<HTMLButtonElement>('#clearModels').onclick = async (e) => {
+
+  async function refreshGpuStatus() {
+    const el = $('#gpuStatus');
+    try {
+      const r = (await browser.runtime.sendMessage({ type: 'gpu-info' })) as GpuInfoResp;
+      if (r?.ok && r.data.available) {
+        const g = r.data;
+        const parts = [
+          'WebGPU ✓',
+          [g.vendor, g.architecture].filter(Boolean).join(' / '),
+          g.shaderF16 ? 'shader-f16 ✓' : 'no shader-f16',
+          g.maxBufferSize ? `maxBuf ${(g.maxBufferSize / 1e9).toFixed(1)} GB` : '',
+        ].filter(Boolean);
+        el.className = 'result ok';
+        el.textContent = parts.join(' · ');
+      } else {
+        el.className = 'result err';
+        el.textContent = 'WebGPU unavailable (will fall back to CPU)';
+      }
+    } catch {
+      el.className = 'result err';
+      el.textContent = 'WebGPU check failed';
+    }
+  }
+
+  async function refreshStorageUsage() {
+    const el = $('#storageUsage');
+    const bytes = await getStorageUsageBytes();
+    if (!bytes) {
+      el.textContent = '';
+      return;
+    }
+    const mb = bytes / 1e6;
+    el.textContent = mb >= 1000 ? `Cache: ${(mb / 1000).toFixed(2)} GB` : `Cache: ${mb.toFixed(0)} MB`;
+  }
+
+  refreshGpuStatus();
+  refreshStorageUsage();
+
+  function showProgress(model: string, loaded: number, total: number, done = false) {
+    const el = $('#dlProgress');
+    el.hidden = false;
+    if (done) {
+      el.textContent = `✓ Cached ${model}`;
+      refreshStorageUsage();
+      return;
+    }
+    const pct = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+    const mb = (loaded / 1e6).toFixed(0);
+    const totMb = total ? ` / ${(total / 1e6).toFixed(0)} MB` : ' MB';
+    el.textContent = `Downloading ${model}: ${pct}% (${mb}${totMb})`;
+  }
+
+  $<HTMLButtonElement>('#downloadGpu').onclick = async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    const prog = $('#dlProgress');
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Downloading…';
+    prog.hidden = false;
+    prog.textContent = 'Starting download (Bubble Detector + Manga-OCR + GGUF)…';
+    try {
+      await saveSettings(s);
+      const { detectorModel, llmPreset, customGgufUrl, nGpuLayers } = s.local.webgpu;
+      await preloadMangaOcrModels(detectorModel, showProgress);
+      await preloadWllamaModel(llmPreset, customGgufUrl, nGpuLayers, showProgress);
+      btn.textContent = '✓ Ready';
+      prog.textContent = '✓ All selected WebGPU models are downloaded and cached.';
+    } catch (err: any) {
+      const errMsg = String(err?.message ?? err);
+      btn.textContent = '✗ Failed';
+      prog.textContent = '✗ Download error: ' + errMsg;
+      console.error('[MT] Download models failed:', err);
+    } finally {
+      btn.disabled = false;
+      await refreshStorageUsage();
+      setTimeout(() => (btn.textContent = old), 3500);
+    }
+  };
+
+  $<HTMLButtonElement>('#unloadGpu').onclick = async (e) => {
     const btn = e.currentTarget as HTMLButtonElement;
     const old = btn.textContent;
-    await clearModelCache();
-    btn.textContent = '✓ Cleared';
+    btn.textContent = 'Unloading…';
+    await browser.runtime.sendMessage({ type: 'unload-gpu-models' }).catch(() => {});
+    btn.textContent = '✓ Unloaded';
     setTimeout(() => (btn.textContent = old), 2000);
   };
+
+  $<HTMLButtonElement>('#clearGpuCache').onclick = async (e) => {
+    if (!confirm('Delete all downloaded OCR & GGUF models from browser cache?')) return;
+    const btn = e.currentTarget as HTMLButtonElement;
+    const old = btn.textContent;
+    btn.textContent = 'Clearing…';
+    const r = (await browser.runtime.sendMessage({ type: 'clear-gpu-cache' })) as Resp<null>;
+    btn.textContent = r?.ok ? '✓ Cleared' : '✗ ' + (r && !r.ok ? r.error : 'Failed');
+    await refreshStorageUsage();
+    setTimeout(() => (btn.textContent = old), 2500);
+  };
+
+  browser.runtime.onMessage.addListener((msg: any) => {
+    if (msg?.type !== 'model-download-progress' || !msg.progress) return;
+    const p = msg.progress as ModelDownloadProgress;
+    showProgress(p.model, p.loaded, p.total, p.done);
+  });
 
   $('#dictAdd').onclick = () => {
     s.dictionary.unshift(newEntry());
@@ -238,7 +329,9 @@ async function main() {
     let entries: DictEntry[];
     if (name.endsWith('.json')) {
       const data = JSON.parse(text);
-      entries = (Array.isArray(data) ? data : Object.entries(data).map(([from, to]) => ({ from, to }))).map((x: any) => newEntry({ ...x, id: undefined }));
+      entries = (Array.isArray(data) ? data : Object.entries(data).map(([from, to]) => ({ from, to }))).map((x: any) =>
+        newEntry({ ...x, id: undefined }),
+      );
     } else entries = parseCsv(text);
     s.dictionary.push(...entries);
     save();

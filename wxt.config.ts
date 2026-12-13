@@ -16,8 +16,16 @@ export default defineConfig({
     chromiumProfile: chromeProfile,
     // Workaround for chrome-launcher's setBrowserPrefs() shallow-merging Default/Preferences
     // and wiping `extensions.settings` on every dev restart.
-    chromiumArgs: ['--profile-directory=Dev'],
+    chromiumArgs: [
+      '--profile-directory=Dev',
+      ...(process.platform === 'linux'
+        ? ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=vulkan']
+        : []),
+    ],
     firefoxProfile,
+    firefoxPref: {
+      'dom.webgpu.enabled': true,
+    },
     keepProfileChanges: true,
   },
   vite: () => ({
@@ -29,7 +37,7 @@ export default defineConfig({
   }),
   manifest: ({ browser }) => ({
     name: 'Manga Translator',
-    description: 'OCR + translate manga images in-page (Japanese/English → English/Vietnamese). Local PaddleOCR (CPU/WASM) or any OpenAI-compatible VLM.',
+    description: 'Offline-first in-page manga OCR & translation (Japanese/English → English/Vietnamese) via CPU WASM or WebGPU (Manga-OCR + wllama).',
     permissions: [
       'storage',
       'contextMenus',

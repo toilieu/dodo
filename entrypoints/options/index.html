@@ -11,8 +11,7 @@
       <div class="brand"><span class="logo">文→A</span> Manga Translator</div>
       <nav>
         <a href="#general">General</a>
-        <a href="#local">Local mode</a>
-        <a href="#vlm">VLM mode</a>
+        <a href="#engine">Engine</a>
         <a href="#dict">Dictionary</a>
         <a href="#overlay">Overlay</a>
         <a href="#backup">Backup</a>
@@ -25,15 +24,15 @@
       <section id="general">
         <h2>General</h2>
         <div class="grid">
-          <label>Mode
-            <select data-path="mode">
-              <option value="local">Local – Tesseract 5 / PaddleOCR (CPU/WASM) + translator + dictionary (+ small LLM)</option>
-              <option value="vlm">VLM – vision model via OpenAI-compatible API</option>
+          <label>Profile
+            <select data-path="local.profile">
+              <option value="cpu" title="Bundled offline WASM — works on any device without WebGPU">CPU (Light)</option>
+              <option value="webgpu" title="Recommended iGPU ≥ Radeon 780M — Manga-OCR + wllama WebGPU">WebGPU (Quality)</option>
             </select>
           </label>
           <label>Source language
             <select data-path="sourceLang">
-              <option value="auto">Auto (Japanese + English)</option>
+              <option value="auto" title="Auto-detect Japanese and English">Auto</option>
               <option value="ja">Japanese</option>
               <option value="en">English</option>
             </select>
@@ -44,11 +43,8 @@
               <option value="en">English</option>
             </select>
           </label>
-          <label>Previous pages given as context (LLM/VLM)
+          <label>Previous pages as context (LLM)
             <input type="number" min="0" max="10" data-path="historyPages" />
-          </label>
-          <label>Minimum image size (px)
-            <input type="number" min="50" max="2000" data-path="ui.minImageSize" />
           </label>
         </div>
         <div class="checks">
@@ -58,142 +54,82 @@
         </div>
       </section>
 
-      <!-- ============================================================ LOCAL -->
-      <section id="local">
-        <h2>Local mode</h2>
-        <h3>OCR (runs offline on CPU in the browser)</h3>
-        <p class="hint">Tesseract 5 (WASM LSTM, bundled with <code>eng</code>, <code>jpn</code>, <code>jpn_vert</code>) is the default for stability. PaddleOCR (PP-OCRv4/v3/v5 ONNX) is also bundled offline.</p>
+      <!-- ============================================================ ENGINE -->
+      <section id="engine">
+        <h2>Engine</h2>
+        <p class="hint"><span class="result" id="gpuStatus">Checking WebGPU…</span></p>
+
+        <h3>WebGPU / Quality (Mode 2)</h3>
+        <p class="hint">
+          Uses <b>Bubble Detector + Manga-OCR</b> for vertical Japanese (furigana ignored) and <b>wllama v4</b> WebGPU GGUF for translation. Models download once on demand.
+        </p>
+        <div class="grid">
+          <label>Translator preset
+            <select data-path="local.webgpu.llmPreset">
+              <option value="hy-mt3-1.8b" title="Tencent Hy-MT3-1.8B Q4_K_M · 1.35 GB · ~30 tok/s · fast dedicated translation model">Hy-MT3 1.8B (Fast)</option>
+              <option value="gemma4-e4b" title="Gemma-4-E4B-it-QAT UD-Q4_K_XL · 4.21 GB · ~15 tok/s · highest JA/EN → VI quality">Gemma 4 E4B (Best quality)</option>
+              <option value="bergamot" title="Offline WASM translator · ~0.2s/page · no extra download">Bergamot (Instant)</option>
+              <option value="custom" title="Load any compatible GGUF model URL via wllama">Custom GGUF</option>
+            </select>
+          </label>
+          <label>Bubble detector (Japanese)
+            <select data-path="local.webgpu.detectorModel">
+              <option value="int8" title="detector_int8.onnx · 44 MB · higher accuracy">Standard (More accurate)</option>
+              <option value="v4-s-int8" title="detector-v4-s_int8.onnx · 11 MB · faster">Compact (Faster)</option>
+            </select>
+          </label>
+          <label id="customGgufRow">Custom GGUF URL
+            <input type="text" placeholder="https://huggingface.co/.../model-Q4_K_M.gguf" data-path="local.webgpu.customGgufUrl" />
+          </label>
+          <label>Auto-unload VRAM after idle (minutes, 0 = never)
+            <input type="number" min="0" max="60" step="1" data-path="local.webgpu.idleUnloadMinutes" />
+          </label>
+          <div class="btns">
+            <button id="downloadGpu">Download models</button>
+            <button id="unloadGpu">Unload GPU models</button>
+            <button id="clearGpuCache" class="danger">Clear cached models</button>
+            <span class="result" id="storageUsage"></span>
+          </div>
+        </div>
+        <p class="hint" id="dlProgress" hidden></p>
+
+        <h3>CPU / Light (Mode 1)</h3>
         <div class="grid">
           <label>OCR engine
             <select data-path="local.ocrEngine">
-              <option value="tesseract">Tesseract 5 (WASM LSTM, default)</option>
-              <option value="paddle">PaddleOCR (ONNX Runtime WASM)</option>
+              <option value="paddle" title="Bundled offline PaddleOCR ONNX (default)">PaddleOCR</option>
+              <option value="tesseract" title="Bundled offline Tesseract 5 WASM LSTM">Tesseract 5</option>
+              <option value="manga-ocr" title="WebGPU/ONNX Bubble Detector + Manga-OCR (best for vertical Japanese)">Manga-OCR</option>
             </select>
           </label>
-          <label>Tesseract page segmentation (PSM)
-            <select data-path="local.tessPsm">
-              <option value="11">11 – Sparse text (best for manga bubbles)</option>
-              <option value="3">3 – Automatic page segmentation</option>
-              <option value="5">5 – Single vertical text block</option>
-              <option value="6">6 – Single uniform text block</option>
-            </select>
-          </label>
-          <label>Detector max image side (px)
-            <input type="number" min="320" max="2048" step="64" data-path="local.detMaxSide" />
-          </label>
-          <label>Pixel threshold (0.1–0.9)
-            <input type="number" min="0.1" max="0.9" step="0.05" data-path="local.detThresh" />
-          </label>
-          <label>Box score threshold (0.1–0.9)
-            <input type="number" min="0.1" max="0.9" step="0.05" data-path="local.boxThresh" />
-          </label>
-          <label>Box unclip ratio (1.1–2.5)
-            <input type="number" min="1.1" max="2.5" step="0.1" data-path="local.unclipRatio" />
-          </label>
-          <label>Min recognition confidence (0–100)
-            <input type="number" min="0" max="100" data-path="local.minConfidence" />
-          </label>
-          <label>Merge distance (fraction of width)
-            <input type="number" min="0" max="0.2" step="0.005" data-path="local.mergeGap" />
-          </label>
-          <label>Custom models base URL (optional — bundled offline by default)
-            <input type="text" placeholder="Leave empty for bundled models" data-path="local.modelBaseUrl" />
-          </label>
-          <div class="btns"><button id="clearModels">Clear cached OCR models</button></div>
-        </div>
-
-        <h3>Translator</h3>
-        <div class="grid">
-          <label>Engine
+          <label>Translator
             <select data-path="local.translator">
-              <option value="firefox-ml">Firefox built-in ML (on-device, Firefox 134+)</option>
-              <option value="libretranslate">LibreTranslate / Argos (self-hosted)</option>
-              <option value="chrome-builtin">Chrome built-in Translator (on-device, Chrome 138+)</option>
-              <option value="llm">Small LLM (OpenAI-compatible, CPU)</option>
-              <option value="bergamot">Bergamot (offline WASM — Chrome &amp; Firefox)</option>
-              <option value="none">None (OCR only)</option>
+              <option value="bergamot" title="Bundled offline WASM translator (default)">Bergamot (Offline)</option>
+              <option value="wllama" title="Use the WebGPU GGUF preset selected above">WebGPU Local LLM</option>
+              <option value="chrome-builtin" title="Chrome built-in on-device Translator API">Chrome Translator</option>
+              <option value="firefox-ml" title="Firefox built-in on-device ML translator">Firefox ML</option>
+              <option value="llm" title="External OpenAI-compatible /v1/chat/completions endpoint">Custom LLM API</option>
+              <option value="none" title="Skip translation and display OCR text only">None (OCR only)</option>
             </select>
-          </label>
-          <label>Firefox ML model
-            <select data-path="local.firefoxMlModel">
-              <option value="nllb">NLLB-200 distilled 600M (better quality, direct JA/EN → VI/EN)</option>
-              <option value="opus-mt">Opus-MT (smaller &amp; faster, lower quality)</option>
-            </select>
-          </label>
-          <label>LibreTranslate URL
-            <input type="text" data-path="local.libreUrl" />
-          </label>
-          <label>LibreTranslate API key (optional)
-            <input type="password" data-path="local.libreApiKey" />
           </label>
           <div class="btns">
-            <button data-test="libre">Test LibreTranslate</button>
             <button id="grantMl" hidden>Grant Firefox AI permission</button>
           </div>
         </div>
-        <div class="checks">
-          <label><input type="checkbox" data-path="local.llmRefine" /> Polish translation with the small LLM using page context</label>
+
+        <div id="llmSection" hidden>
+          <h3>OpenAI-compatible LLM (optional)</h3>
+          <div class="grid endpoint" data-ep="local.llm"></div>
         </div>
-
-        <h3>Small LLM (used by "Small LLM" engine or "Polish")</h3>
-        <p class="hint">Run a tiny CPU model, e.g. <code>llama-server -hf Qwen/Qwen2.5-1.5B-Instruct-GGUF --port 8080</code> or <code>ollama run qwen2.5:1.5b</code>.</p>
-        <div class="grid endpoint" data-ep="local.llm"></div>
-      </section>
-
-      <!-- ============================================================ VLM -->
-      <section id="vlm">
-        <h2>VLM mode</h2>
-        <p class="hint">Any OpenAI-compatible <code>/v1/chat/completions</code> endpoint with image input: llama.cpp (<code>llama-server -m model.gguf --mmproj mmproj.gguf</code>), Ollama, LM Studio, OpenAI, OpenRouter, Gemini…</p>
-        <div class="grid endpoint" data-ep="vlm.endpoint"></div>
-
-        <h3>Boxes</h3>
-        <div class="grid">
-          <label>Text boxes come from
-            <select data-path="vlm.boxSource">
-              <option value="vlm">VLM (model returns boxes)</option>
-              <option value="paddle">PaddleOCR (DBNet finds boxes, VLM reads + translates)</option>
-            </select>
-          </label>
-          <label>Box coordinate format
-            <select data-path="vlm.boxFormat">
-              <option value="norm1000">Normalized 0–1000 (Qwen3-VL, Gemini, GLM)</option>
-              <option value="pixel">Pixels (Qwen2.5-VL)</option>
-              <option value="norm1">Normalized 0–1</option>
-            </select>
-          </label>
-          <label>Box order
-            <select data-path="vlm.boxOrder">
-              <option value="xyxy">x_min, y_min, x_max, y_max</option>
-              <option value="yxyx">y_min, x_min, y_max, x_max (Gemini)</option>
-            </select>
-          </label>
-          <label>Max image dimension sent (px)
-            <input type="number" min="256" max="4096" step="64" data-path="vlm.maxImageDim" />
-          </label>
-          <label>Parallel requests
-            <input type="number" min="1" max="8" data-path="vlm.concurrency" />
-          </label>
-        </div>
-
-        <h3>Prompt</h3>
-        <label class="block">System prompt (<code>{TARGET}</code> / <code>{SOURCE}</code> are replaced)
-          <textarea rows="7" data-path="vlm.systemPrompt"></textarea>
-        </label>
-        <div class="btns"><button id="resetPrompt">Reset to default prompt</button></div>
-        <label class="block">Extra context sent with every image (series, characters, tone, notes…)
-          <textarea rows="4" data-path="vlm.extraContext" placeholder="Series: … Characters: Taro (male, rude), Hanako (polite, uses 'desu')…"></textarea>
-        </label>
-        <p class="hint">Per-site context can be set from the toolbar popup. The dictionary "term" entries are also sent as a glossary.</p>
       </section>
 
       <!-- ============================================================ DICTIONARY -->
       <section id="dict">
         <h2>Dictionary</h2>
         <p class="hint">
-          <b>ocr</b>: fix OCR text before translating (source → source) ·
-          <b>term</b>: glossary, always translate source as target (also sent to LLM/VLM) ·
-          <b>output</b>: replace in translated text (target → target).
-          Regex uses JavaScript syntax; <code>$1</code> works in replacements.
+          <b>ocr</b>: fix OCR text before translating ·
+          <b>term</b>: glossary (also sent to LLM) ·
+          <b>output</b>: replace in translated text.
         </p>
         <div class="toolbar">
           <button id="dictAdd">+ Add entry</button>
@@ -217,7 +153,6 @@
           <label>Text color <input type="color" data-path="ui.overlay.textColor" /></label>
           <label>Background color <input type="color" data-path="ui.overlay.bgColor" /></label>
           <label>Background opacity <input type="number" min="0" max="1" step="0.05" data-path="ui.overlay.bgOpacity" /></label>
-          <label>Padding (px) <input type="number" min="0" max="20" data-path="ui.overlay.padding" /></label>
         </div>
         <div class="checks">
           <label><input type="checkbox" data-path="ui.overlay.uppercase" /> UPPERCASE text (comic style)</label>
@@ -241,12 +176,8 @@
         <select data-role="preset"><option value="">— choose —</option></select>
       </label>
       <label>Base URL <input type="text" data-sub="baseUrl" placeholder="http://localhost:8080/v1" /></label>
-      <label>Model <input type="text" data-sub="model" list="" /></label>
+      <label>Model <input type="text" data-sub="model" /></label>
       <label>API key <input type="password" data-sub="apiKey" placeholder="(optional for local servers)" /></label>
-      <label>Temperature <input type="number" min="0" max="2" step="0.05" data-sub="temperature" /></label>
-      <label>Max tokens <input type="number" min="64" max="32768" step="64" data-sub="maxTokens" /></label>
-      <label>Timeout (s) <input type="number" min="10" max="900" data-sub="timeoutSec" /></label>
-      <label class="inline"><input type="checkbox" data-sub="jsonMode" /> Force JSON response_format</label>
       <div class="btns"><button data-role="test">Test connection</button><span class="result" data-role="result"></span></div>
     </template>
 

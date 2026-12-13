@@ -1,6 +1,6 @@
 import { browser } from 'wxt/browser';
 import { getSettings, patchSettings } from '@/lib/settings';
-import type { ContentRequest, ContentStatus } from '@/lib/messages';
+import type { ContentRequest, ContentStatus, ModelDownloadProgress } from '@/lib/messages';
 import type { Settings } from '@/lib/types';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -27,13 +27,15 @@ async function main() {
   } catch {}
   $('host').textContent = host || '—';
 
-  const renderMode = () =>
-    document.querySelectorAll<HTMLButtonElement>('#mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === s.mode));
-  renderMode();
-  document.querySelectorAll<HTMLButtonElement>('#mode button').forEach((b) =>
+  const renderProfile = () =>
+    document
+      .querySelectorAll<HTMLButtonElement>('#profile button')
+      .forEach((b) => b.classList.toggle('on', b.dataset.profile === s.local.profile));
+  renderProfile();
+  document.querySelectorAll<HTMLButtonElement>('#profile button').forEach((b) =>
     b.addEventListener('click', async () => {
-      s = await patchSettings((x) => (x.mode = b.dataset.mode as any));
-      renderMode();
+      s = await patchSettings((x) => (x.local.profile = b.dataset.profile as any));
+      renderProfile();
     }),
   );
 
@@ -104,6 +106,16 @@ async function main() {
           .catch((e) => ($('status').textContent = 'Enable browser.ml.enable & extensions.ml.enabled in about:config: ' + e));
     }
   }
+
+  browser.runtime.onMessage.addListener((msg: any) => {
+    if (msg?.type !== 'model-download-progress' || !msg.progress) return;
+    const p = msg.progress as ModelDownloadProgress;
+    if (p.done) return;
+    const pct = p.total ? Math.min(100, Math.round((p.loaded / p.total) * 100)) : 0;
+    const mb = (p.loaded / 1e6).toFixed(0);
+    const totMb = p.total ? `/${(p.total / 1e6).toFixed(0)} MB` : ' MB';
+    $('status').textContent = `Downloading ${p.model}: ${pct}% (${mb}${totMb})`;
+  });
 
   async function refresh() {
     const st = (await sendTab({ type: 'status' })) as ContentStatus | undefined;

@@ -241,7 +241,7 @@ export default defineContentScript({
       st.status = 'pending';
       st.src = srcOf(img);
       st.layer.replaceChildren();
-      badge(st, 'busy', settings.mode === 'vlm' ? 'Asking VLM…' : 'OCR + translating…');
+      badge(st, 'busy', settings.local.profile === 'webgpu' ? 'WebGPU OCR + translating…' : 'OCR + translating…');
       schedule();
       try {
         let resp: ProcessResp;

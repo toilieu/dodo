@@ -42,15 +42,44 @@ async function putCached(key: string, data: ArrayBuffer): Promise<void> {
   }
 }
 
-export async function fetchCachedBytes(url: string): Promise<Uint8Array> {
+export async function fetchCachedBytes(
+  url: string,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<Uint8Array> {
   const isLocal = url.startsWith('chrome-extension://') || url.startsWith('moz-extension://');
   if (!isLocal) {
     const cached = await getCached(url);
-    if (cached) return new Uint8Array(cached);
+    if (cached) {
+      onProgress?.(cached.byteLength, cached.byteLength);
+      return new Uint8Array(cached);
+    }
   }
-  const res = await fetch(url, isLocal ? undefined : { signal: AbortSignal.timeout(30_000) });
+  const res = await fetch(url, isLocal ? undefined : { signal: AbortSignal.timeout(180_000) });
   if (!res.ok) throw new Error(`Failed to load model (${res.status}): ${url}`);
-  const buf = await res.arrayBuffer();
+  const total = Number(res.headers.get('content-length') ?? 0);
+  let buf: ArrayBuffer;
+  if (onProgress && res.body) {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      onProgress(loaded, total || loaded);
+    }
+    const merged = new Uint8Array(loaded);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    buf = merged.buffer;
+  } else {
+    buf = await res.arrayBuffer();
+    onProgress?.(buf.byteLength, buf.byteLength);
+  }
   if (!isLocal) await putCached(url, buf);
   return new Uint8Array(buf);
 }
@@ -68,4 +97,13 @@ export async function clearModelCache(): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function getStorageUsageBytes(): Promise<number> {
+  try {
+    const est = await navigator.storage?.estimate?.();
+    return est?.usage ?? 0;
+  } catch {
+    return 0;
+  }
 }

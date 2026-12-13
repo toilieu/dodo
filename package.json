@@ -2,11 +2,12 @@
   "name": "manga-translator",
   "displayName": "Manga Translator",
   "version": "0.1.0",
-  "description": "Translate manga/comic images in-page (OCR + translation overlay). Local (PaddleOCR CPU + MT + dictionary + small LLM) or VLM (OpenAI-compatible) modes.",
+  "description": "Offline-first in-page manga OCR and translation extension (CPU WASM light mode or WebGPU Manga-OCR + wllama GGUF mode).",
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/copy-ort.mjs && node scripts/download-models.mjs && node scripts/setup-tesseract.mjs && node scripts/download-bergamot.mjs && wxt prepare",
+    "postinstall": "node scripts/copy-ort.mjs && node scripts/copy-wllama.mjs && node scripts/download-models.mjs && node scripts/setup-tesseract.mjs && node scripts/download-bergamot.mjs && wxt prepare",
+    "copy-wllama": "node scripts/copy-wllama.mjs",
     "download-models": "node scripts/download-models.mjs",
     "download-bergamot": "node scripts/download-bergamot.mjs",
     "setup-tesseract": "node scripts/setup-tesseract.mjs",
@@ -20,6 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@wllama/wllama": "^4.0.0",
     "onnxruntime-web": "^1.31.1",
     "tesseract.js": "^5.1.1"
   },

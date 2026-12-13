@@ -6,6 +6,7 @@ public/ort/
 public/models/
 public/tesseract/
 public/bergamot/
+public/wllama/
 *.zip
 .DS_Store
 test/samples/

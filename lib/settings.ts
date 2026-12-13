@@ -1,28 +1,42 @@
 import { browser } from 'wxt/browser';
-import type { Endpoint, Settings } from './types';
+import type { Endpoint, Settings, WllamaPreset } from './types';
 
-export const DEFAULT_VLM_PROMPT = `You are an expert manga/comic translator and typesetter.
-You receive one manga page image. Find every piece of text that a reader needs: speech bubbles, thought bubbles, narration boxes and meaningful sound effects/signs.
-For each one, transcribe the original text exactly, then translate it naturally into {TARGET}, keeping the tone, personality and honorific nuance of the speaker. Keep translations concise so they fit in the bubble.
-When translating into Vietnamese and speaker hierarchy is unclear, avoid guessing strict pronouns (anh/em/chú/cháu): omit redundant subject pronouns where natural, or use neutral pronouns (tôi/cậu or mình/cậu).
-Japanese manga is read right-to-left, top-to-bottom: list regions in reading order.`;
+export const WLLAMA_PRESETS: Record<
+  Exclude<WllamaPreset, 'bergamot' | 'custom'>,
+  { label: string; url: string; sizeGb: string; promptMode: 'chat' | 'hymt'; note: string }
+> = {
+  'hy-mt3-1.8b': {
+    label: 'Hy-MT3 1.8B',
+    url: 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/main/Hy-MT3-1.8B-Q4_K_M.gguf',
+    sizeGb: '1.35 GB',
+    promptMode: 'hymt',
+    note: 'Tencent Hy-MT3-1.8B Q4_K_M (1.35 GB) · ~28–32 tok/s on Radeon 780M · fast dedicated translation model.',
+  },
+  'gemma4-e4b': {
+    label: 'Gemma 4 E4B',
+    url: 'https://huggingface.co/unsloth/gemma-4-E4B-it-qat-GGUF/resolve/main/gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf',
+    sizeGb: '4.21 GB',
+    promptMode: 'chat',
+    note: 'Gemma-4-E4B-it-QAT UD-Q4_K_XL (4.21 GB) · ~14–16 tok/s on Radeon 780M · best JA/EN → VI quality, supports glossary & context.',
+  },
+};
 
 const endpoint = (p: Partial<Endpoint>): Endpoint => ({
   baseUrl: 'http://localhost:8080/v1',
   apiKey: '',
   model: '',
   temperature: 0.2,
-  maxTokens: 2048,
+  maxTokens: 1024,
   jsonMode: false,
-  timeoutSec: 180,
+  timeoutSec: 120,
   ...p,
 });
 
 export const DEFAULT_SETTINGS: Settings = {
-  mode: 'local',
   sourceLang: 'auto',
   targetLang: 'vi',
   local: {
+    profile: 'cpu',
     ocrEngine: 'paddle',
     tessPsm: '11',
     detMaxSide: 960,
@@ -34,20 +48,14 @@ export const DEFAULT_SETTINGS: Settings = {
     modelBaseUrl: '',
     translator: 'bergamot',
     firefoxMlModel: 'nllb',
-    libreUrl: 'http://localhost:5000',
-    libreApiKey: '',
-    llmRefine: false,
-    llm: endpoint({ baseUrl: 'http://localhost:8080/v1', model: 'qwen2.5-1.5b-instruct', maxTokens: 1024 }),
-  },
-  vlm: {
-    endpoint: endpoint({ baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5vl:7b', maxTokens: 4096 }),
-    systemPrompt: DEFAULT_VLM_PROMPT,
-    extraContext: '',
-    boxSource: 'vlm',
-    boxFormat: 'norm1000',
-    boxOrder: 'xyxy',
-    maxImageDim: 1536,
-    concurrency: 1,
+    llm: endpoint({ baseUrl: 'http://localhost:8080/v1', model: 'qwen2.5-1.5b-instruct' }),
+    webgpu: {
+      detectorModel: 'int8',
+      llmPreset: 'hy-mt3-1.8b',
+      customGgufUrl: '',
+      nGpuLayers: 99,
+      idleUnloadMinutes: 5,
+    },
   },
   historyPages: 2,
   dictionary: [],
@@ -70,14 +78,12 @@ export const DEFAULT_SETTINGS: Settings = {
   },
 };
 
-/** Presets for OpenAI-compatible servers */
+/** Presets for optional OpenAI-compatible LLM translator */
 export const ENDPOINT_PRESETS: Record<string, { baseUrl: string; model: string; note: string }> = {
-  'llama.cpp': { baseUrl: 'http://localhost:8080/v1', model: 'local', note: 'llama-server -m model.gguf --mmproj mmproj.gguf --port 8080' },
-  Ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5vl:7b', note: 'Set OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*"' },
-  'LM Studio': { baseUrl: 'http://localhost:1234/v1', model: '', note: 'Enable the local server in LM Studio' },
+  'llama.cpp': { baseUrl: 'http://localhost:8080/v1', model: 'local', note: 'llama-server -m model.gguf --port 8080' },
+  Ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:3b', note: 'Set OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*"' },
   OpenAI: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', note: 'Requires API key' },
-  OpenRouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'qwen/qwen2.5-vl-72b-instruct', note: 'Requires API key' },
-  Gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', note: 'Requires API key. Gemini boxes: use order y,x,y,x' },
+  Gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.5-flash', note: 'Requires API key' },
 };
 
 const KEY = 'settings';
@@ -91,6 +97,7 @@ export function mergeDeep<T>(base: T, over: any): T {
   if (!isObj(base) || !isObj(over)) return (over === undefined ? base : over) as T;
   const out: any = { ...base };
   for (const k of Object.keys(over)) {
+    if (!(k in (base as any))) continue; // drop removed legacy keys (e.g. mode, vlm)
     const b = (base as any)[k];
     out[k] = isObj(b) && isObj(over[k]) && k !== 'siteContext' ? mergeDeep(b, over[k]) : over[k];
   }
@@ -100,7 +107,7 @@ export function mergeDeep<T>(base: T, over: any): T {
 export async function getSettings(): Promise<Settings> {
   const r = await browser.storage.local.get(KEY);
   const merged = mergeDeep(DEFAULT_SETTINGS, r[KEY]);
-  if ((merged.local.translator as string) === 'google-free') {
+  if ((merged.local.translator as string) === 'google-free' || (merged.local.translator as string) === 'libretranslate') {
     merged.local.translator = 'bergamot';
   }
   return merged;
@@ -124,8 +131,8 @@ export function onSettingsChanged(cb: (s: Settings) => void): void {
 }
 
 export const LANG_NAMES: Record<string, string> = {
+  auto: 'Japanese or English',
+  ja: 'Japanese',
   en: 'English',
   vi: 'Vietnamese',
-  ja: 'Japanese',
-  auto: 'the source language',
 };
